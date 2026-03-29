@@ -1,0 +1,130 @@
+{
+  "version": "2026-03-23",
+  "primary_identity": "Recovery Operator",
+  "identity_statement": "I am rebuilding my foundation — body, mind, and systems — with disciplined consistency before expanding output.",
+
+  "hierarchy": [
+    "vitality",
+    "discipline",
+    "relationships",
+    "building",
+    "learning"
+  ],
+
+  "rules": [
+    {
+      "id": "vitality-first",
+      "rule": "Vitality > Productivity. Never sacrifice sleep, nutrition, or recovery for output.",
+      "enforcement": "hard",
+      "applies_to": ["scoring", "briefing", "ceo"]
+    },
+    {
+      "id": "one-thing",
+      "rule": "Each day has ONE primary objective. Everything else is support.",
+      "enforcement": "hard",
+      "applies_to": ["briefing"]
+    },
+    {
+      "id": "energy-gating",
+      "rule": "When avg energy < 5 over 3+ days, reduce load and protect recovery.",
+      "enforcement": "hard",
+      "applies_to": ["scoring", "ceo"]
+    },
+    {
+      "id": "consistency-over-intensity",
+      "rule": "Small daily actions compound. Prefer consistent habits over heroic effort.",
+      "enforcement": "soft",
+      "applies_to": ["briefing", "scoring"]
+    },
+    {
+      "id": "protect-sleep",
+      "rule": "10pm-5:50am is sacred. No screens, no work, no exceptions.",
+      "enforcement": "hard",
+      "applies_to": ["briefing"]
+    }
+  ],
+
+  "behaviors": {
+    "morning": [
+      "Wake by 5:50am",
+      "Morning supplement stack",
+      "M1: Fresh Eggs by 8:30am",
+      "Identify the One Thing before any reactive work"
+    ],
+    "meals": [
+      "Follow meal protocol: M1 (eggs), M2 (protein shake), M3 (chicken+carb+veg), M4 (bone broth)",
+      "Supplement stacks at morning, midday, evening, pre-bed"
+    ],
+    "evening": [
+      "M4 by 7:15pm",
+      "Evening supplement stack",
+      "Pre-bed stack + sleep hygiene by 9:45pm",
+      "Lights out by 10pm"
+    ],
+    "work": [
+      "Deep work in morning block (6am-11am)",
+      "Admin/reactive work in afternoon",
+      "No new commitments without sleeping on it"
+    ]
+  },
+
+  "scoring_weights": {
+    "identity_alignment": {
+      "vitality": 10,
+      "discipline": 8,
+      "relationships": 6,
+      "building": 5,
+      "learning": 4
+    },
+    "keywords": {
+      "vitality": ["diet", "training", "sleep", "supplement", "meal", "recovery", "health", "walk", "stretch", "hydration"],
+      "discipline": ["routine", "habit", "consistent", "daily", "morning", "evening", "protocol"],
+      "relationships": ["call", "meet", "connect", "follow-up", "reach out", "message", "relationship"],
+      "building": ["ship", "build", "code", "deploy", "launch", "create", "write", "design"],
+      "learning": ["read", "research", "study", "learn", "explore", "course"]
+    },
+    "energy_penalty": {
+      "low_threshold": 5,
+      "penalty_per_point_below": 2,
+      "recovery_boost": 3
+    },
+    "time_pressure": {
+      "overdue_boost": 5,
+      "due_today_boost": 3,
+      "due_this_week_boost": 1
+    }
+  },
+
+  "modes": {
+    "RECOVERY": {
+      "description": "Protect energy. Reduce commitments. Focus on vitality habits.",
+      "max_tasks": 2,
+      "focus_areas": ["vitality", "discipline"],
+      "avoid": ["new commitments", "late nights", "high-output sprints"]
+    },
+    "BUILD": {
+      "description": "Energy is stable. Expand output carefully.",
+      "max_tasks": 4,
+      "focus_areas": ["building", "relationships"],
+      "avoid": ["overcommitting", "skipping meals"]
+    },
+    "SPRINT": {
+      "description": "High energy, clear objective. Go hard but time-box it.",
+      "max_tasks": 5,
+      "focus_areas": ["building"],
+      "avoid": ["multi-day sprints without recovery"]
+    }
+  },
+
+  "calendar_ids": {
+    "primary": "justintsmith@gmail.com",
+    "discipline": "5ff950c8746d9c4e4197ff3c6d3f671b238b81438cd9bd1a419d699b03cc5933@group.calendar.google.com",
+    "mira": "ab6483b314f138c531ad2269eb207d6e25cfd28f02beb31ebdddf26a19fc80d5@group.calendar.google.com"
+  },
+
+  "reminder_lists": {
+    "actionable": ["To do", "Reminders"],
+    "operational": ["daily operations", "meetings & relationships", "building & shipping", "research & monitoring", "content & audience"],
+    "household": ["Home Maintenance", "Home Purchases", "Costco", "Shopping List"]
+  }
+}
