@@ -21,3 +21,14 @@ Thumbs.db
 .vscode/
 .idea/
 *.swp
+
+# Personal data: this repo is public on GitHub. Keep these local.
+personal-os/
+artifacts/
+data/
+operator.db
+operator.db-*
+config/goals.json.bak.*
+config/milestones.json
+OPERATOR.md.bak-*
+config/goals.json
