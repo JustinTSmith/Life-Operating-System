@@ -120,14 +120,16 @@ def main():
                       "alert": msg}, indent=1))
     if dry:
         return 1 if problems else 0
+    # state["problems"] is the last set the user was told about; it only moves on a successful send.
+    prev = state.get("problems", {})
     state["problems"], state["checked_at"] = problems, now.isoformat(timespec="seconds")
     if msg:
         try:
             send(msg)
             state["last_sent"] = time.time()
-        except Exception as e:  # leave last_sent alone so the next run retries the send
+        except Exception as e:
             print("telegram send failed: %s" % e, file=sys.stderr)
-            state["problems"] = {}  # force a set-change next run
+            state["problems"] = prev  # next run sees the same change and retries (alert or recovery)
     STATE.write_text(json.dumps(state, indent=1))
     return 1 if problems else 0
 
