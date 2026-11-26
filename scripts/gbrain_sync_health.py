@@ -13,6 +13,8 @@ Checks:
   daily-missing       no daily/<today> page after 11:00 (the Operator Briefing ingest)
   gmail-stale         Gmail ingest watermark more than 2 days old
   autopilot-stalled   autopilot heartbeat older than 20 min
+  funnel-guard-down   funnel guard on :3132 not answering, or gbrain behind it 5xx
+  funnel-route        Tailscale serve / no longer proxies to the guard
 
 It alerts #daily-brief when the set of problems changes, again every 24h while any
 problem persists, and once more on recovery. State and the last result are kept in
@@ -25,6 +27,7 @@ import json
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime
@@ -37,6 +40,8 @@ STATE = GB / "sync-health.json"
 CHAT_ID = "-5038518235"  # #daily-brief, same chat meeting-prep-watchdog uses
 PSQL = "/opt/homebrew/bin/psql"
 RENAG_S = 24 * 3600
+GUARD = "http://127.0.0.1:3132"
+TAILSCALE = "/usr/local/bin/tailscale"
 
 
 def sql(q):
@@ -83,6 +88,32 @@ def checks(now):
             p["autopilot-stalled"] = "autopilot heartbeat %d min old" % (age // 60)
     except (OSError, ValueError, KeyError) as e:
         p["autopilot-stalled"] = "autopilot heartbeat unreadable: %s" % e
+
+    p.update(funnel_checks())
+    return p
+
+
+def funnel_checks():
+    """The public Funnel reaches gbrain only through the guard on :3132 (down on 2026-11-26)."""
+    p = {}
+    try:  # unauthenticated POST: 401 means guard and gbrain behind it are both up
+        urllib.request.urlopen(urllib.request.Request(GUARD + "/mcp", b"", method="POST"), timeout=10)
+    except urllib.error.HTTPError as e:
+        if e.code >= 500:
+            p["funnel-guard-down"] = "funnel guard up but gbrain behind it returned %s" % e.code
+    except OSError as e:
+        p["funnel-guard-down"] = ("funnel guard on :3132 not answering (%s) - claude.ai connector "
+                                  "is cut off; launchctl bootstrap gui/$(id -u) "
+                                  "~/Library/LaunchAgents/com.justinsmith.gbrain-funnel-guard.plist"
+                                  % getattr(e, "reason", e))
+    try:  # `gbrain mcp expose` can silently repoint / at :3131, bypassing the guard
+        web = json.loads(subprocess.run([TAILSCALE, "serve", "status", "--json"], capture_output=True,
+                                        text=True, timeout=20, check=True).stdout).get("Web", {})
+        roots = [h.get("Handlers", {}).get("/", {}).get("Proxy") for h in web.values()]
+        if GUARD not in roots:
+            p["funnel-route"] = "Tailscale serve / points at %s, not the guard %s" % (roots, GUARD)
+    except (OSError, ValueError, subprocess.SubprocessError) as e:
+        p["funnel-route"] = "could not read tailscale serve status: %s" % e
     return p
 
 
