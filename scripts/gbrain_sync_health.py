@@ -21,7 +21,7 @@ problem persists, and once more on recovery. State and the last result are kept 
 ~/.gbrain/sync-health.json.
 
 Usage: gbrain_sync_health.py [--dry-run]   (--dry-run prints only: no send, no state write)
-Runs hourly under launchd as com.justinos.gbrain-sync-health. Exit code 1 means unhealthy.
+Runs every 15 min (StartInterval 900) under launchd as com.justinos.gbrain-sync-health. Exit code 1 means unhealthy.
 """
 import json
 import subprocess
