@@ -15,6 +15,8 @@ Checks:
   autopilot-stalled   autopilot heartbeat older than 20 min
   funnel-guard-down   funnel guard on :3132 not answering, or gbrain behind it 5xx
   funnel-route        Tailscale serve / no longer proxies to the guard
+  db-backup-stale     newest nightly DB dump (local or encrypted iCloud copy) over 26h old
+  db-backup-not-uploaded  newest iCloud copy still not uploaded 2h after it was written
 
 It alerts #daily-brief when the set of problems changes, again every 24h while any
 problem persists, and once more on recovery. State and the last result are kept in
@@ -42,6 +44,8 @@ PSQL = "/opt/homebrew/bin/psql"
 RENAG_S = 24 * 3600
 GUARD = "http://127.0.0.1:3132"
 TAILSCALE = "/usr/local/bin/tailscale"
+BACKUP_LOCAL = GB / "backups/nightly"
+BACKUP_OFF = HOME / "Library/Mobile Documents/com~apple~CloudDocs/gbrain-backups"
 
 
 def sql(q):
@@ -90,7 +94,49 @@ def checks(now):
         p["autopilot-stalled"] = "autopilot heartbeat unreadable: %s" % e
 
     p.update(funnel_checks())
+    p.update(backup_checks(now.timestamp(), BACKUP_LOCAL, BACKUP_OFF, icloud_uploaded))
     return p
+
+
+def backup_checks(now_s, local_dir, off_dir, uploaded):
+    """Nightly 03:30 dump (com.justinsmith.gbrain-db-backup); see ~/.gbrain/db-backup.log."""
+    p = {}
+    newest = {}
+    for name, d, pat in (("local", local_dir, "gbrain-*.dump"), ("iCloud", off_dir, "gbrain-*.dump.gpg")):
+        try:  # glob() hides permission errors and would report a privacy block as "no backup"
+            files = sorted((f for f in Path(d).iterdir() if f.match(pat)), key=lambda f: f.stat().st_mtime)
+        except PermissionError:
+            p.setdefault("db-backup-stale", []).append(
+                "%s: folder unreadable (macOS privacy block - launchd must start this via /bin/bash)" % name)
+            newest[name] = None
+            continue
+        except FileNotFoundError:
+            files = []
+        newest[name] = files[-1] if files else None
+        age_h = (now_s - files[-1].stat().st_mtime) / 3600 if files else None
+        if age_h is None or age_h > 26:
+            p.setdefault("db-backup-stale", []).append(
+                "%s: %s" % (name, "none" if age_h is None else "%dh old" % age_h))
+    if "db-backup-stale" in p:
+        p["db-backup-stale"] = "DB backup missing/stale (%s) - see ~/.gbrain/db-backup.log" % (
+            ", ".join(p["db-backup-stale"]))
+    f = newest["iCloud"]
+    if f and now_s - f.stat().st_mtime > 7200 and uploaded(f) is False:
+        p["db-backup-not-uploaded"] = "%s written but not uploaded to iCloud after 2h (iCloud full?)" % f.name
+    return p
+
+
+def icloud_uploaded(f):
+    """True/False from iCloud's own upload flag; None when it can't be read (not alerted on)."""
+    js = ('ObjC.import("Foundation");var u=$.NSURL.fileURLWithPath(%s),v=Ref();'
+          'u.getResourceValueForKeyError(v,$.NSURLUbiquitousItemIsUploadedKey,null);'
+          'String(ObjC.unwrap(v[0]))' % json.dumps(str(f)))
+    try:
+        out = subprocess.run(["osascript", "-l", "JavaScript", "-e", js],
+                             capture_output=True, text=True, timeout=20).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return {"true": True, "false": False}.get(out)
 
 
 def funnel_checks():
@@ -172,6 +218,22 @@ def _self_test():
     assert decide(a, {"problems": a, "last_sent": 100}, 200) is None          # no repeat
     assert decide(a, {"problems": a, "last_sent": 0}, RENAG_S) is not None    # daily re-nag
     assert decide({}, {"problems": a}, 0).startswith("✅")                     # recovery
+    import os, tempfile
+    with tempfile.TemporaryDirectory() as loc, tempfile.TemporaryDirectory() as off:
+        t = time.time()
+        assert "db-backup-stale" in backup_checks(t, loc, off, lambda f: True)   # nothing there
+        for d, n in ((loc, "gbrain-x.dump"), (off, "gbrain-x.dump.gpg")):
+            Path(d, n).touch()
+            os.utime(Path(d, n), (t - 3 * 3600, t - 3 * 3600))
+        assert backup_checks(t, loc, off, lambda f: True) == {}                  # fresh, uploaded
+        assert list(backup_checks(t, loc, off, lambda f: False)) == ["db-backup-not-uploaded"]
+        assert backup_checks(t, loc, off, lambda f: None) == {}                  # unknown: no alert
+        assert "local: 27h" in backup_checks(t + 24 * 3600, loc, off, lambda f: True)["db-backup-stale"]
+        os.chmod(off, 0)
+        try:
+            assert "unreadable" in backup_checks(t, loc, off, lambda f: True)["db-backup-stale"]
+        finally:
+            os.chmod(off, 0o700)
 
 
 if __name__ == "__main__":
