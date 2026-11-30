@@ -100,8 +100,10 @@ Three rules:
 
 ### Step 3: Pull Today's Calendar
 Use Google Calendar MCP to get today's events from:
-- Primary calendar (you@example.com)
+- Primary calendar
 - Discipline calendar
+
+Calendar IDs are in `config/calendars.local.json` (gitignored, local only).
 
 Categorize events into:
 - **Fixed commitments** (meetings, appointments)
@@ -487,9 +489,8 @@ finding of the review.
 ## DATA SOURCES REFERENCE
 
 ### Google Calendar
-- Primary: `you@example.com`
-- Discipline: `REDACTED-CALENDAR-ID`
-- Shared: `REDACTED-CALENDAR-ID`
+- IDs for the primary, discipline and shared calendars: `config/calendars.local.json`
+  (gitignored; this repo is public, so calendar IDs never go in tracked files)
 
 ### Apple Reminders Lists
 - Actionable: "To do", "Reminders"

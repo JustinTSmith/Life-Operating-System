@@ -10,7 +10,7 @@ Usage:
     python3 deliver_briefing.py --dry-run --all      # preview without sending
 
 Environment (.env):
-    GMAIL_FROM           Sending address (default: you@example.com)
+    GMAIL_FROM           Sending address (required for --gmail)
     GMAIL_TO             Recipient (default: same as FROM)
     GMAIL_APP_PASSWORD   Gmail App Password (not your account password)
     TWILIO_ACCOUNT_SID   Twilio account SID
@@ -153,7 +153,7 @@ def to_voice_text(markdown: str, max_chars: int = 3500) -> str:
 
 def send_gmail(briefing_md: str, dry_run: bool = False) -> None:
     """Send the briefing as an email via Gmail SMTP (App Password auth)."""
-    from_addr = os.getenv("GMAIL_FROM", "you@example.com")
+    from_addr = os.getenv("GMAIL_FROM", "")
     to_addr = os.getenv("GMAIL_TO", from_addr)
     app_password = os.getenv("GMAIL_APP_PASSWORD", "")
     today = datetime.now().strftime("%A, %B %-d")
@@ -180,6 +180,8 @@ def send_gmail(briefing_md: str, dry_run: bool = False) -> None:
         print(f"          Preview: {briefing_md[:120].strip()}...")
         return
 
+    if not from_addr:
+        raise ValueError("GMAIL_FROM not set in .env")
     if not app_password:
         raise ValueError(
             "GMAIL_APP_PASSWORD not set in .env\n"

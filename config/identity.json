@@ -116,11 +116,6 @@
     }
   },
 
-  "calendar_ids": {
-    "primary": "you@example.com",
-    "discipline": "REDACTED-CALENDAR-ID",
-    "shared": "REDACTED-CALENDAR-ID"
-  },
 
   "reminder_lists": {
     "actionable": ["To do", "Reminders"],

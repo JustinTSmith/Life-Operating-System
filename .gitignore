@@ -32,3 +32,4 @@ config/goals.json.bak.*
 config/milestones.json
 OPERATOR.md.bak-*
 config/goals.json
+config/calendars.local.json
