@@ -26,6 +26,7 @@ Usage: gbrain_sync_health.py [--dry-run]   (--dry-run prints only: no send, no s
 Runs every 15 min (StartInterval 900) under launchd as com.justinos.gbrain-sync-health. Exit code 1 means unhealthy.
 """
 import json
+import os
 import subprocess
 import sys
 import time
@@ -43,6 +44,8 @@ CHAT_ID = "-5038518235"  # #daily-brief, same chat meeting-prep-watchdog uses
 PSQL = "/opt/homebrew/bin/psql"
 RENAG_S = 24 * 3600
 GUARD = "http://127.0.0.1:3132"
+GUARD_LABEL = "com.justinsmith.gbrain-funnel-guard"
+GUARD_PLIST = HOME / "Library/LaunchAgents" / (GUARD_LABEL + ".plist")
 TAILSCALE = "/usr/local/bin/tailscale"
 BACKUP_LOCAL = GB / "backups/nightly"
 BACKUP_OFF = HOME / "Library/Mobile Documents/com~apple~CloudDocs/gbrain-backups"
@@ -55,7 +58,7 @@ def sql(q):
     return [line.split("\t") for line in r.stdout.strip().splitlines() if line]
 
 
-def checks(now):
+def checks(now, fix=True):
     p = {}
     for src, n, err in sql(
             "SELECT data->>'sourceId', count(*), left(max(error_text), 160) FROM minion_jobs "
@@ -93,7 +96,7 @@ def checks(now):
     except (OSError, ValueError, KeyError) as e:
         p["autopilot-stalled"] = "autopilot heartbeat unreadable: %s" % e
 
-    p.update(funnel_checks())
+    p.update(funnel_checks(fix))
     p.update(backup_checks(now.timestamp(), BACKUP_LOCAL, BACKUP_OFF, icloud_uploaded))
     return p
 
@@ -139,19 +142,43 @@ def icloud_uploaded(f):
     return {"true": True, "false": False}.get(out)
 
 
-def funnel_checks():
-    """The public Funnel reaches gbrain only through the guard on :3132 (down on 2026-11-26)."""
-    p = {}
+def probe_guard():
+    """None if the guard and gbrain behind it answer; otherwise a short reason."""
     try:  # unauthenticated POST: 401 means guard and gbrain behind it are both up
         urllib.request.urlopen(urllib.request.Request(GUARD + "/mcp", b"", method="POST"), timeout=10)
     except urllib.error.HTTPError as e:
         if e.code >= 500:
-            p["funnel-guard-down"] = "funnel guard up but gbrain behind it returned %s" % e.code
+            return "gbrain behind it returned %s" % e.code
     except OSError as e:
-        p["funnel-guard-down"] = ("funnel guard on :3132 not answering (%s) - claude.ai connector "
-                                  "is cut off; launchctl bootstrap gui/$(id -u) "
-                                  "~/Library/LaunchAgents/com.justinsmith.gbrain-funnel-guard.plist"
-                                  % getattr(e, "reason", e))
+        return "not answering (%s)" % getattr(e, "reason", e)
+    return None
+
+
+def launchctl(*args):
+    return subprocess.run(["/bin/launchctl", *args], capture_output=True, timeout=30).returncode
+
+
+def guard_problem(fix):
+    """Probe the guard; when fix is set and launchd has it unloaded, bootstrap it and probe again.
+    A guard that is loaded but failing is left alone: KeepAlive already restarts it, so it needs a human."""
+    why = probe_guard()
+    if why is None:
+        return {}
+    target = "gui/%d" % os.getuid()
+    if fix and launchctl("print", "%s/%s" % (target, GUARD_LABEL)) != 0:
+        launchctl("bootstrap", target, str(GUARD_PLIST))
+        time.sleep(5)
+        if probe_guard() is None:
+            return {"funnel-guard-reloaded": "funnel guard was unloaded from launchd (%s); "
+                    "reloaded it automatically and it answers again" % why}
+        why += "; reload attempted and failed, see ~/.gbrain/serve/funnel-guard.err"
+    return {"funnel-guard-down": "funnel guard on :3132 %s - claude.ai connector is cut off; "
+            "launchctl bootstrap %s %s" % (why, target, GUARD_PLIST)}
+
+
+def funnel_checks(fix=True):
+    """The public Funnel reaches gbrain only through the guard on :3132 (down on 2026-11-26 and 2026-11-30)."""
+    p = guard_problem(fix)
     try:  # `gbrain mcp expose` can silently repoint / at :3131, bypassing the guard
         web = json.loads(subprocess.run([TAILSCALE, "serve", "status", "--json"], capture_output=True,
                                         text=True, timeout=20, check=True).stdout).get("Web", {})
@@ -185,7 +212,7 @@ def main():
     dry = "--dry-run" in sys.argv
     now = datetime.now()
     try:
-        problems = checks(now)
+        problems = checks(now, fix=not dry)
     except Exception as e:  # the check itself broke; that is a problem too
         problems = {"health-check-error": "gbrain sync health check failed: %s" % e}
     try:
