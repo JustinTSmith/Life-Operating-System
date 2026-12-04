@@ -17,6 +17,8 @@ Checks:
   funnel-route        Tailscale serve / no longer proxies to the guard
   db-backup-stale     newest nightly DB dump (local or encrypted iCloud copy) over 26h old
   db-backup-not-uploaded  newest iCloud copy still not uploaded 2h after it was written
+  ea-brief-missing    weekday EA brief archive absent or under 200 bytes after 06:45
+  ea-wrap-missing     weekday EA inbox wrap archive absent or under 200 bytes after 16:45
 
 It alerts #daily-brief when the set of problems changes, again every 24h while any
 problem persists, and once more on recovery. State and the last result are kept in
@@ -49,6 +51,14 @@ GUARD_PLIST = HOME / "Library/LaunchAgents" / (GUARD_LABEL + ".plist")
 TAILSCALE = "/usr/local/bin/tailscale"
 BACKUP_LOCAL = GB / "backups/nightly"
 BACKUP_OFF = HOME / "Library/Mobile Documents/com~apple~CloudDocs/gbrain-backups"
+EA_MEMORY = HOME / ".openclaw/workspace-ea/memory"
+COS_MEMORY = HOME / ".openclaw/workspace-cos/memory"
+ARCHIVES = (  # (file stem, folder, due hh:mm, live from YYYY-MM-DD or None = not live). Weekdays only.
+    ("ea-brief", EA_MEMORY, (6, 45), "2026-12-03"),
+    ("ea-wrap", EA_MEMORY, (16, 45), "2026-12-03"),
+    ("cos-brief", COS_MEMORY, (7, 0), "2026-12-07"),  # Chief of Staff cutover 2026-12-04 (T25)
+    ("cos-wrap", COS_MEMORY, (17, 45), "2026-12-04"),
+)
 
 
 def sql(q):
@@ -98,6 +108,21 @@ def checks(now, fix=True):
 
     p.update(funnel_checks(fix))
     p.update(backup_checks(now.timestamp(), BACKUP_LOCAL, BACKUP_OFF, icloud_uploaded))
+    p.update(archive_checks(now))
+    return p
+
+
+def archive_checks(now, archives=ARCHIVES):
+    """A brief job can succeed and still write nothing; the archive file is the evidence."""
+    p = {}
+    if now.weekday() < 5:
+        day = now.strftime("%Y-%m-%d")
+        for stem, folder, due, live in archives:
+            if not live or day < live:
+                continue
+            f = folder / ("%s-%s.md" % (stem, day))
+            if (now.hour, now.minute) >= due and not (f.exists() and f.stat().st_size > 200):
+                p[stem + "-missing"] = "no %s for %s - run did not finish" % (f.name, day)
     return p
 
 

@@ -1,0 +1,85 @@
+#!/usr/bin/env python3
+"""Telegram "Do" buttons under a brief or wrap (spec/SPEC-claude-surface.md, Telegram addition).
+
+Reads today's archive with desk_mcp's parser, and posts one message to the archive's chat with
+a button per open item in the actionable sections. A tap reaches the chat's agent as
+`callback_data: do <key>`, which its reply rules treat as "do <key>".
+
+    python3 scripts/desk_buttons.py ea-brief            # send
+    python3 scripts/desk_buttons.py ea-wrap --dry-run   # print what would be sent
+"""
+import json
+import re
+import subprocess
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from desk_mcp import TZ, done_keys, parse_archive  # noqa: E402
+
+HOME = Path.home()
+OPENCLAW = str(HOME / ".local/bin/openclaw")
+LIMIT = 62  # Telegram's 64-byte callback_data minus OpenClaw's 2
+WORDS = 5  # Justin, 2026-12-04: "number. Verb item context", five words or fewer
+DESKS = {  # sections: the slugs that get buttons
+    "ea": {"name": "EA", "folder": HOME / ".openclaw/workspace-ea/memory", "log": "ea-actions.md", "chat": "-5038518235",
+           "sections": ("decisions", "open-loops", "tomorrow-s-to-do")},
+    "cos": {"name": "Chief of Staff", "folder": HOME / ".openclaw/workspace-cos/memory", "log": "cos-actions.md",
+            "chat": "-5154748428", "sections": ("needs-you", "slipping", "follow-ups-owed", "blocked")},
+}
+
+
+def written_labels(text):
+    """`button <section>-<n>: Verb item context` lines from the run notes below the first `---`."""
+    notes = text.partition("\n---\n")[2]
+    return {m.group(1): m.group(2) for m in re.finditer(r"^button ([a-z0-9-]+-\d+):[ \t]*(\S.*)$", notes, re.M)}
+
+
+def describe(item_text, written=None):
+    """Five words at most, verb first: the writer's label, else "Review" + the item's opening words."""
+    if not written:
+        t = re.sub(r"\[\(source\)\]\([^)]*\)|\[([^\]]*)\]\([^)]*\)", r"\1", item_text)
+        t = re.sub(r"^[^\w$#(]+", "", re.sub(r"[*_`]", "", t))
+        written = "Review " + re.split(r"[:.;,→—]\s|\s\(|[:.;]$", t)[0]
+    return " ".join(written.split()[:WORDS]).rstrip(".,:;")
+
+
+def send_message(chat, text, presentation):
+    subprocess.run([OPENCLAW, "message", "send", "--channel", "telegram", "--target", chat, "--silent",
+                    "--message", text, "--presentation", json.dumps(presentation, ensure_ascii=False)],
+                   check=True, capture_output=True, text=True, timeout=60)
+
+
+def run(stem, now=None, desk=None, dry=False, send=send_message):
+    desk = desk or DESKS[stem.split("-")[0]]
+    day = (now or datetime.now(timezone.utc)).astimezone(TZ).strftime("%Y-%m-%d")
+    name = "%s-%s" % (stem, day)
+    f = desk["folder"] / (name + ".md")
+    if not f.exists():
+        return "no archive %s" % f.name
+    log = desk["folder"] / desk["log"]
+    done = done_keys(log.read_text()) if log.exists() else set()
+    archive = f.read_text()
+    labels = written_labels(archive)
+    btns = []
+    for sec in parse_archive(archive, name):
+        for i in sec["items"] if sec["slug"] in desk["sections"] else ():
+            value = "do " + i["key"]
+            if i["key"] not in done and len(value.encode()) <= LIMIT:
+                label = describe(i["text"], labels.get("%s-%d" % (sec["slug"], i["n"])))
+                btns.append({"label": "%d. %s" % (len(btns) + 1, label), "value": value})
+    if not btns:
+        return "nothing open"
+    # one block per button: Telegram packs three to a row within a block, which cuts the labels off
+    pres = {"blocks": [{"type": "buttons", "buttons": [b]} for b in btns]}
+    text = "Tap to act on %s %s %s:" % ("this morning's" if stem.endswith("brief") else "this afternoon's",
+                                         desk["name"], "brief" if stem.endswith("brief") else "wrap")
+    if dry:
+        return json.dumps({"chat": desk["chat"], "text": text, "presentation": pres}, ensure_ascii=False, indent=1)
+    send(desk["chat"], text, pres)
+    return "sent %d buttons for %s" % (len(btns), name)
+
+
+if __name__ == "__main__":
+    print(run(sys.argv[1], dry="--dry-run" in sys.argv))
