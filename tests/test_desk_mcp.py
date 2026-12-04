@@ -152,6 +152,7 @@ class Protocol(unittest.TestCase):
             {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "desk_today", "arguments": {}}})
         self.assertEqual(init["result"]["protocolVersion"], "2025-06-18")
         self.assertEqual([t["name"] for t in listed["result"]["tools"]], ["desk_today", "desk_act"])
+        self.assertEqual([t["annotations"]["readOnlyHint"] for t in listed["result"]["tools"]], [True, False])
         self.assertEqual(called["id"], 3)
         self.assertEqual(called["result"]["structuredContent"], {"date": "x"})
         self.assertEqual(json.loads(called["result"]["content"][0]["text"]), {"date": "x"})

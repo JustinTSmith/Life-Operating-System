@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Desk</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: a working in-tray, calm and exact; nothing decorative.
+   IDEA: two stacked paper trays on a desk, one per agent; each slip is an item you can hand back.
+   PICTURE: the trays themselves, open at load, numbered slips with one action each.
+   COLOUR and TYPE: white, ink #101418, warm yellow #ffd84a only on the decision rows; Manrope.
+   LAYOUT: modest title + freshness line, two columns of trays, one column under 760px. */
+:root{color-scheme:light dark;--bg:light-dark(#fff,#101418);--ink:light-dark(#101418,#eef1f4);--mute:light-dark(#5b6570,#9aa6b2);
+--line:light-dark(#e3e6ea,#27303a);--slip:light-dark(#f7f8f9,#161d25);--hot:light-dark(#ffd84a,#6b5a12);--ok:light-dark(#2f7a4b,#7fd3a0);--bad:light-dark(#a3261b,#ff8f84)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Manrope,system-ui,sans-serif;overflow-x:clip}
+header{padding:clamp(20px,3vw,36px) max(4vw,16px) 8px;display:flex;flex-wrap:wrap;gap:8px 24px;align-items:baseline}
+h1{font-size:clamp(32px,4vw,44px);line-height:1.05;margin:0;font-weight:700}
+#status{color:var(--mute);font-size:14px}
+#notice{margin:12px max(4vw,16px) 0;padding:14px 16px;border-radius:10px;background:var(--slip);border:1px solid var(--line);display:none}
+#notice.show{display:block}#notice b{display:block;margin-bottom:2px}
+main{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:clamp(16px,2.5vw,32px);padding:16px max(4vw,16px) 48px;max-width:1240px}
+@media(max-width:760px){main{grid-template-columns:minmax(0,1fr)}}
+.tray>h2{font-size:22px;margin:0 0 10px;font-weight:700}
+.arch{border-top:2px solid var(--ink);padding-top:10px;margin-bottom:24px}
+.arch>h3{font-size:14px;margin:0 0 8px;color:var(--mute);font-weight:600}
+.missing{color:var(--mute);font-size:14px;margin:0}
+.sec{margin:14px 0 4px;font-weight:700;font-size:15px}
+.slip{display:grid;grid-template-columns:2.2em minmax(0,1fr);gap:4px 10px;padding:10px 12px;margin:6px 0;background:var(--slip);border:1px solid var(--line);border-radius:10px}
+.slip.hot{box-shadow:inset 4px 0 0 var(--hot)}
+.slip .n{font-weight:700;font-variant-numeric:tabular-nums;color:var(--mute)}
+.slip .t{overflow-wrap:anywhere}.slip .t a{color:inherit}
+.slip.done .t{color:var(--mute);text-decoration:line-through}
+.act{grid-column:2;display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:4px}
+.act input{flex:1 1 180px;font:inherit;font-size:16px;padding:8px 10px;min-height:44px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink)}
+button{font:inherit;font-weight:700;min-height:44px;padding:0 18px;border-radius:8px;border:1px solid var(--ink);background:var(--ink);color:var(--bg);cursor:pointer}
+button:disabled{opacity:.45;cursor:default}button:focus-visible,input:focus-visible{outline:3px solid var(--hot);outline-offset:2px}
+.reply{grid-column:2;font-size:14px;white-space:pre-wrap;margin:4px 0 0;padding:8px 10px;border-left:3px solid var(--line)}
+.reply.ok{border-color:var(--ok)}.reply.err{border-color:var(--bad);color:var(--bad)}
+.tag{font-size:13px;color:var(--ok);font-weight:700}
+@media(prefers-reduced-motion:no-preference){.slip{transition:background .2s}}
+</style>
+</head>
+<body>
+<header><h1>Desk</h1><span id="status">Connecting to the desk server…</span></header>
+<div id="notice" role="status"><b id="nt"></b><span id="nb"></span></div>
+<main id="desk">
+  <section class="tray"><h2>Executive Assistant</h2><p class="missing">Today's brief and wrap appear here.</p></section>
+  <section class="tray"><h2>Chief of Staff</h2><p class="missing">Today's brief and wrap appear here.</p></section>
+</main>
+<script>
+{
+const SERVER = "host:desk";
+const HOT = new Set(["decisions", "needs-you", "slipping", "follow-ups-owed", "blocked"]);
+const NAMES = {ea: "Executive Assistant", cos: "Chief of Staff"};
+const desk = document.getElementById("desk"), status = document.getElementById("status");
+const notice = document.getElementById("notice"), nt = document.getElementById("nt"), nb = document.getElementById("nb");
+let mcp = null, last = null;
+const replies = {};
+
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+const say = (title, body) => { nt.textContent = title; nb.textContent = body || ""; notice.classList.toggle("show", !!title); };
+
+// Item text: drop **bold**, turn [label](https://…) into links; everything else stays text.
+function textInto(node, raw) {
+  const s = String(raw).replace(/\*\*/g, "");
+  const re = /\[([^\]]*)\]\(([^)\s]+)\)/g; let i = 0, m;
+  while ((m = re.exec(s))) {
+    node.append(s.slice(i, m.index));
+    if (/^https:\/\//.test(m[2])) { const a = el("a", "", m[1] || "link"); a.href = m[2]; a.target = "_blank"; a.rel = "noopener"; node.append(a); }
+    else node.append(m[1]);
+    i = re.lastIndex;
+  }
+  node.append(s.slice(i));
+}
+
+function slip(item, hot) {
+  const li = el("div", "slip" + (hot ? " hot" : "") + (item.done ? " done" : ""));
+  li.append(el("span", "n", item.n));
+  const t = el("span", "t"); textInto(t, item.text); li.append(t);
+  const act = el("div", "act");
+  if (item.done) act.append(el("span", "tag", "Done"));
+  else {
+    const note = el("input"); note.placeholder = "Note for the agent (optional)"; note.setAttribute("aria-label", "Note for item " + item.n);
+    const b = el("button", "", "Do it"); b.type = "button";
+    b.addEventListener("click", () => act_(item.key, note, b));
+    act.append(note, b);
+  }
+  li.append(act);
+  const r = replies[item.key];
+  if (r) li.append(el("p", "reply " + r.kind, r.text));
+  return li;
+}
+
+function render(data) {
+  last = data;
+  desk.replaceChildren();
+  for (const d of data.desks || []) {
+    const tray = el("section", "tray"); tray.append(el("h2", "", NAMES[d.agent] || d.agent));
+    for (const a of d.archives || []) {
+      const box = el("div", "arch");
+      box.append(el("h3", "", /wrap/.test(a.name) ? "Wrap" : "Brief"));
+      if (a.missing) box.append(el("p", "missing", "Not written yet today (" + a.name + ")."));
+      else for (const s of a.sections || []) {
+        if (!s.items.length) continue;
+        box.append(el("div", "sec", s.title));
+        for (const it of s.items) box.append(slip(it, HOT.has(s.slug)));
+      }
+      tray.append(box);
+    }
+    desk.append(tray);
+  }
+}
+
+function fresh(result) {
+  const at = result.cache ? new Date(result.cache.storedAt) : new Date();
+  status.textContent = "Today, " + (last && last.date || "") + " · updated " + at.toLocaleTimeString([], {hour: "numeric", minute: "2-digit"}) + (result.cache && result.cache.revalidating ? " · refreshing" : "");
+}
+
+function explain(err) {
+  const c = err && err.code;
+  if (c === "server_not_connected") return ["The desk server isn't reachable here.", "It runs on Justin's Mac and works only inside the Claude desktop app. If you are in the app, quit and reopen it once so it loads the desk server (registered in claude_desktop_config.json)."];
+  if (c === "approval_required" || c === "not_in_manifest") return ["This page needs your OK to use the desk server.", "Allow it when Claude asks, then reload."];
+  if (c === "cancelled") return ["Cancelled.", "Nothing was sent to the agent."];
+  if (c === "not_granted" || c === "capability_disabled" || c === "capability_removed") return ["This view can't reach local tools.", "Open the page in the Claude desktop app."];
+  if (c === "server_unavailable") return ["The desk server didn't answer in time.", "It will try again on the next refresh."];
+  return ["The desk server reported a problem.", (err && err.message) || String(err)];
+}
+
+async function act_(key, note, b) {
+  b.disabled = true; b.textContent = "Working…";
+  try {
+    const res = await mcp.callTool(SERVER, "desk_act", {key, note: note.value.trim() || undefined});
+    const p = res.payload || {};
+    replies[key] = p.ok ? {kind: "ok", text: p.reply || "Done."} : {kind: "err", text: p.error || "Refused."};
+  } catch (e) {
+    // A failed or timed-out write may still have run: say so, and let the next refresh show the truth.
+    const [t, d] = explain(e);
+    replies[key] = {kind: "err", text: e.code === "tool_error" ? "Refused: " + ((e.result && e.result.structuredContent && e.result.structuredContent.error) || e.message) : t + " " + d + (e.code === "server_unavailable" || e.code === "upstream_error" ? " The agent may still have acted; check the item after the next refresh." : "")};
+  }
+  if (last) render(last);  // show the reply now; the refresh below brings the done mark
+  try { await mcp.invalidate(SERVER, "desk_today"); } catch (_) { /* next poll refreshes */ }
+}
+
+(async () => {
+  try { mcp = await window.claude?.use("mcp"); } catch (_) { mcp = null; }
+  if (!mcp) { status.textContent = "Offline"; say("Live data needs the Claude app.", "Open this page in the Claude desktop app on Justin's Mac to see today's briefs."); return; }
+  mcp.watchTool(SERVER, "desk_today", {}, ev => {
+    if (ev.type === "data") { say(""); render(ev.result.payload || {desks: []}); fresh(ev.result); return; }
+    const e = ev.error, [t, d] = explain(e);
+    if (["server_not_connected", "not_granted", "capability_disabled", "not_in_manifest", "approval_required", "needs_reauth", "blocked_by_policy"].includes(e.code)) {
+      desk.replaceChildren(); last = null; status.textContent = "Not connected";
+    } else status.textContent = (status.textContent || "") + " · last refresh failed";
+    say(t, d);
+    if (e.code === "approval_required") {
+      const b = el("button", "", "Allow and load"); b.type = "button"; b.style.marginTop = "10px";
+      b.addEventListener("click", async () => {
+        b.disabled = true;
+        try { const r = await mcp.callTool(SERVER, "desk_today", {}); say(""); render(r.payload || {desks: []}); fresh(r); }
+        catch (e2) { const [t2, d2] = explain(e2); say(t2, d2); }
+      });
+      nb.append(document.createElement("br"), b);
+    }
+  }, {refetchInterval: 120000, cache: {staleTime: 60000, gcTime: 600000}});
+})();
+}
+</script>
+</body>
+</html>

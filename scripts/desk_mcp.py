@@ -108,6 +108,7 @@ TOOLS = [{
     "description": "Today's EA and Chief of Staff briefs and wraps as numbered items with their keys, "
                    "each marked done if the item is in the agent's actions log. Read-only.",
     "inputSchema": {"type": "object", "properties": {}},
+    "annotations": {"readOnlyHint": True},  # so a page can poll it without a confirm each time
 }, {
     "name": "desk_act",
     "description": "Do one of today's open items: hands its key to the agent that owns it (ea or cos), which "
@@ -115,6 +116,7 @@ TOOLS = [{
     "inputSchema": {"type": "object", "required": ["key"], "properties": {
         "key": {"type": "string", "description": "Item key from desk_today, e.g. ea-brief-2026-12-04#decisions-2"},
         "note": {"type": "string", "description": "Optional instruction for the agent"}}},
+    "annotations": {"readOnlyHint": False, "destructiveHint": False},
 }]
 
 
