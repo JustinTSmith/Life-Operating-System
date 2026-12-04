@@ -58,8 +58,8 @@ const HOT = new Set(["decisions", "needs-you", "slipping", "follow-ups-owed", "b
 const NAMES = {ea: "Executive Assistant", cos: "Chief of Staff"};
 const desk = document.getElementById("desk"), status = document.getElementById("status");
 const notice = document.getElementById("notice"), nt = document.getElementById("nt"), nb = document.getElementById("nb");
-let mcp = null, last = null;
-const replies = {};
+let mcp = null, last = null, lastJson = "";
+const replies = {}, notes = {}, busy = new Set();  // kept across refreshes, keyed by item key
 
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 const say = (title, body) => { nt.textContent = title; nb.textContent = body || ""; notice.classList.toggle("show", !!title); };
@@ -85,7 +85,8 @@ function slip(item, hot) {
   if (item.done) act.append(el("span", "tag", "Done"));
   else {
     const note = el("input"); note.placeholder = "Note for the agent (optional)"; note.setAttribute("aria-label", "Note for item " + item.n);
-    const b = el("button", "", "Do it"); b.type = "button";
+    note.value = notes[item.key] || ""; note.dataset.key = item.key; note.addEventListener("input", () => { notes[item.key] = note.value; });
+    const b = el("button", "", busy.has(item.key) ? "Working…" : "Do it"); b.type = "button"; b.disabled = busy.has(item.key);
     b.addEventListener("click", () => act_(item.key, note, b));
     act.append(note, b);
   }
@@ -95,8 +96,11 @@ function slip(item, hot) {
   return li;
 }
 
-function render(data) {
-  last = data;
+function render(data, force) {
+  const json = JSON.stringify(data);
+  if (!force && json === lastJson) return;  // unchanged poll: leave the page (and focus) alone
+  const focused = document.activeElement && document.activeElement.dataset.key;
+  last = data; lastJson = json;
   desk.replaceChildren();
   for (const d of data.desks || []) {
     const tray = el("section", "tray"); tray.append(el("h2", "", NAMES[d.agent] || d.agent));
@@ -113,6 +117,7 @@ function render(data) {
     }
     desk.append(tray);
   }
+  if (focused) { const f = desk.querySelector('input[data-key="' + CSS.escape(focused) + '"]'); if (f) f.focus(); }
 }
 
 function fresh(result) {
@@ -122,7 +127,7 @@ function fresh(result) {
 
 function explain(err) {
   const c = err && err.code;
-  if (c === "server_not_connected") return ["The desk server isn't reachable here.", "It runs on Justin's Mac and works only inside the Claude desktop app. If you are in the app, quit and reopen it once so it loads the desk server (registered in claude_desktop_config.json)."];
+  if (c === "server_not_connected") return ["The desk server isn't reachable here.", "It runs on the owner's Mac and works only inside the Claude desktop app. If you are in the app, quit and reopen it once so it loads the desk server (registered in claude_desktop_config.json)."];
   if (c === "approval_required" || c === "not_in_manifest") return ["This page needs your OK to use the desk server.", "Allow it when Claude asks, then reload."];
   if (c === "cancelled") return ["Cancelled.", "Nothing was sent to the agent."];
   if (c === "not_granted" || c === "capability_disabled" || c === "capability_removed") return ["This view can't reach local tools.", "Open the page in the Claude desktop app."];
@@ -131,7 +136,8 @@ function explain(err) {
 }
 
 async function act_(key, note, b) {
-  b.disabled = true; b.textContent = "Working…";
+  if (busy.has(key)) return;
+  busy.add(key); b.disabled = true; b.textContent = "Working…";
   try {
     const res = await mcp.callTool(SERVER, "desk_act", {key, note: note.value.trim() || undefined});
     const p = res.payload || {};
@@ -141,18 +147,19 @@ async function act_(key, note, b) {
     const [t, d] = explain(e);
     replies[key] = {kind: "err", text: e.code === "tool_error" ? "Refused: " + ((e.result && e.result.structuredContent && e.result.structuredContent.error) || e.message) : t + " " + d + (e.code === "server_unavailable" || e.code === "upstream_error" ? " The agent may still have acted; check the item after the next refresh." : "")};
   }
-  if (last) render(last);  // show the reply now; the refresh below brings the done mark
+  busy.delete(key); delete notes[key];
+  if (last) render(last, true);  // show the reply now; the refresh below brings the done mark
   try { await mcp.invalidate(SERVER, "desk_today"); } catch (_) { /* next poll refreshes */ }
 }
 
 (async () => {
   try { mcp = await window.claude?.use("mcp"); } catch (_) { mcp = null; }
-  if (!mcp) { status.textContent = "Offline"; say("Live data needs the Claude app.", "Open this page in the Claude desktop app on Justin's Mac to see today's briefs."); return; }
+  if (!mcp) { status.textContent = "Offline"; say("Live data needs the Claude app.", "Open this page in the Claude desktop app on the owner's Mac to see today's briefs."); return; }
   mcp.watchTool(SERVER, "desk_today", {}, ev => {
     if (ev.type === "data") { say(""); render(ev.result.payload || {desks: []}); fresh(ev.result); return; }
-    const e = ev.error, [t, d] = explain(e);
+    const e = ev.error || {code: "upstream_error", message: "unknown error"}, [t, d] = explain(e);
     if (["server_not_connected", "not_granted", "capability_disabled", "not_in_manifest", "approval_required", "needs_reauth", "blocked_by_policy"].includes(e.code)) {
-      desk.replaceChildren(); last = null; status.textContent = "Not connected";
+      desk.replaceChildren(); last = null; lastJson = ""; status.textContent = "Not connected";
     } else status.textContent = (status.textContent || "") + " · last refresh failed";
     say(t, d);
     if (e.code === "approval_required") {

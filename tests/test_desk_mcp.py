@@ -63,6 +63,9 @@ class Parse(unittest.TestCase):
     def test_done_keys_reads_only_log_lines(self):
         self.assertEqual(desk.done_keys(ACTIONS), {"ea-brief-2026-12-03#decisions-1"})
 
+    def test_done_keys_needs_all_fields(self):
+        self.assertEqual(desk.done_keys("- 09:00 | telegram | ea-brief-2026-12-03#decisions-1\n"), set())
+
 
 class Today(unittest.TestCase):
     def setUp(self):
@@ -84,8 +87,9 @@ class Today(unittest.TestCase):
         self.assertEqual(wrap, {"name": "ea-wrap-2026-12-03", "missing": True})
 
     def test_local_day_is_gmt_minus_7(self):
-        late = datetime.fromisoformat("2026-12-04T06:30:00+00:00")  # 23:30 on 3 Dec locally
-        self.assertEqual(desk.desk_today(late, self.desks)["date"], "2026-12-03")
+        # 07:30Z is 00:30 on 4 Dec at UTC-7 but 23:30 on 3 Dec at UTC-8 (stale Vancouver tzdata)
+        self.assertEqual(desk.desk_today(datetime.fromisoformat("2026-12-04T07:30:00+00:00"), self.desks)["date"], "2026-12-04")
+        self.assertEqual(desk.desk_today(datetime.fromisoformat("2026-12-04T06:59:00+00:00"), self.desks)["date"], "2026-12-03")
 
     def test_no_actions_file_means_nothing_done(self):
         (self.mem / "ea-brief-2026-12-03.md").write_text(BRIEF)
@@ -130,6 +134,29 @@ class Act(unittest.TestCase):
             self.assertFalse(self.act(key)["ok"], key)
         self.assertEqual(self.calls, [])
 
+    def test_ambiguous_key_is_refused(self):
+        (self.mem / "ea-brief-2026-12-03.md").write_text("**Decisions**\n1 - a\n1 - b\n")
+        out = self.act("ea-brief-2026-12-03#decisions-1")
+        self.assertIn("ambiguous", out["error"])
+        self.assertEqual(self.calls, [])
+
+    def test_note_is_one_bounded_line_and_timeout_is_seconds(self):
+        self.act("ea-brief-2026-12-03#decisions-2", "line one\nline two  " + "x" * 900)
+        argv = self.calls[0]
+        self.assertNotIn("\n", argv[-1])
+        self.assertLessEqual(len(argv[-1]), 60 + desk.NOTE_MAX)
+        self.assertEqual(argv[argv.index("--timeout") + 1], "540")
+
+    def test_key_in_flight_is_refused(self):
+        desk.RUNNING.add("ea-brief-2026-12-03#decisions-2")
+        try:
+            self.assertIn("already running", self.act("ea-brief-2026-12-03#decisions-2")["error"])
+        finally:
+            desk.RUNNING.discard("ea-brief-2026-12-03#decisions-2")
+        self.assertEqual(self.calls, [])
+        self.act("ea-brief-2026-12-03#decisions-2")
+        self.assertEqual(len(self.calls), 1)  # and released afterwards
+
     def test_agent_failure_is_reported_not_raised(self):
         def boom(argv):
             raise RuntimeError("gateway down")
@@ -166,6 +193,14 @@ class Protocol(unittest.TestCase):
         reply = json.loads(out.getvalue())
         self.assertEqual(seen, [("k", "n")])
         self.assertTrue(reply["result"]["isError"])
+
+    def test_bad_lines_get_errors_and_the_server_keeps_going(self):
+        out = io.StringIO()
+        desk.serve(io.StringIO('not json\n[1,2]\n{"jsonrpc":"2.0","id":3,"method":"ping"}\n'), out, today=lambda: {})
+        parse, invalid, ping = [json.loads(l) for l in out.getvalue().splitlines()]
+        self.assertEqual(parse["error"]["code"], -32700)
+        self.assertEqual(invalid["error"]["code"], -32600)
+        self.assertEqual(ping["result"], {})
 
     def test_unknown_method_and_tool_are_errors(self):
         bad_method, bad_tool = self.rpc({"jsonrpc": "2.0", "id": 1, "method": "nope"},

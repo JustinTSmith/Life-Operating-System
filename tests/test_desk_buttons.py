@@ -36,7 +36,7 @@ class Buttons(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.mem = Path(self.tmp.name)
-        self.desk = dict(buttons.DESKS["ea"], folder=self.mem)
+        self.desk = dict(buttons.DESKS["ea"], folder=self.mem, chat="-100")
         (self.mem / "ea-brief-2026-12-04.md").write_text(BRIEF)
         self.sent = []
 
@@ -49,7 +49,7 @@ class Buttons(unittest.TestCase):
     def test_buttons_for_open_items_in_actionable_sections_only(self):
         self.run_it()
         (chat, text, pres), = self.sent
-        self.assertEqual(chat, "-5038518235")
+        self.assertEqual(chat, "-100")
         self.assertTrue(all(len(x["buttons"]) == 1 for x in pres["blocks"]))  # one per row
         labels = [(b["label"], b["value"]) for x in pres["blocks"] for b in x["buttons"]]
         self.assertEqual(labels, [("1. Review Two unsent drafts", "do ea-brief-2026-12-04#decisions-1"),
@@ -96,12 +96,17 @@ class Buttons(unittest.TestCase):
     def test_dry_run_prints_and_does_not_send(self):
         out = self.run_it(dry=True)
         self.assertEqual(self.sent, [])
-        self.assertEqual(json.loads(out)["chat"], "-5038518235")
+        self.assertEqual(json.loads(out)["chat"], "-100")
 
-    def test_cos_desk_sections_and_chat(self):
-        d = buttons.DESKS["cos"]
-        self.assertEqual(d["chat"], "-5154748428")
-        self.assertIn("needs-you", d["sections"])
+    def test_cos_desk_sections(self):
+        self.assertIn("needs-you", buttons.DESKS["cos"]["sections"])
+
+    def test_chat_ids_come_from_the_local_file(self):
+        f = self.mem / "chats.json"
+        f.write_text('{"ea": "-1", "cos": "-2"}')
+        self.assertEqual(buttons.chat_for("cos", f), "-2")
+        with self.assertRaises(SystemExit):
+            buttons.chat_for("ea", self.mem / "missing.json")
 
 
 if __name__ == "__main__":

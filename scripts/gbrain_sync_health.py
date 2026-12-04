@@ -19,6 +19,8 @@ Checks:
   db-backup-not-uploaded  newest iCloud copy still not uploaded 2h after it was written
   ea-brief-missing    weekday EA brief archive absent or under 200 bytes after 06:45
   ea-wrap-missing     weekday EA inbox wrap archive absent or under 200 bytes after 16:45
+  cos-brief-missing   weekday Chief of Staff brief archive missing after 07:00 (live from 2026-12-07)
+  cos-wrap-missing    weekday Chief of Staff wrap archive missing after 17:45 (live from 2026-12-04)
 
 It alerts #daily-brief when the set of problems changes, again every 24h while any
 problem persists, and once more on recovery. State and the last result are kept in

@@ -21,13 +21,22 @@ from desk_mcp import TZ, done_keys, parse_archive  # noqa: E402
 HOME = Path.home()
 OPENCLAW = str(HOME / ".local/bin/openclaw")
 LIMIT = 62  # Telegram's 64-byte callback_data minus OpenClaw's 2
-WORDS = 5  # Justin, 2026-12-04: "number. Verb item context", five words or fewer
+WORDS = 5  # "number. Verb item context", five words or fewer (2026-12-04)
+# Chat ids stay out of this public repo: {"ea": "<telegram chat id>", "cos": "..."}, gitignored.
+CHATS = Path(__file__).resolve().parent.parent / "config/desk_chats.local.json"
 DESKS = {  # sections: the slugs that get buttons
-    "ea": {"name": "EA", "folder": HOME / ".openclaw/workspace-ea/memory", "log": "ea-actions.md", "chat": "-5038518235",
+    "ea": {"name": "EA", "folder": HOME / ".openclaw/workspace-ea/memory", "log": "ea-actions.md",
            "sections": ("decisions", "open-loops", "tomorrow-s-to-do")},
     "cos": {"name": "Chief of Staff", "folder": HOME / ".openclaw/workspace-cos/memory", "log": "cos-actions.md",
-            "chat": "-5154748428", "sections": ("needs-you", "slipping", "follow-ups-owed", "blocked")},
+            "sections": ("needs-you", "slipping", "follow-ups-owed", "blocked")},
 }
+
+
+def chat_for(agent, path=CHATS):
+    try:
+        return json.loads(path.read_text())[agent]
+    except (OSError, ValueError, KeyError) as e:
+        raise SystemExit("no chat id for %r in %s (%s)" % (agent, path, e))
 
 
 def written_labels(text):
@@ -46,13 +55,16 @@ def describe(item_text, written=None):
 
 
 def send_message(chat, text, presentation):
-    subprocess.run([OPENCLAW, "message", "send", "--channel", "telegram", "--target", chat, "--silent",
-                    "--message", text, "--presentation", json.dumps(presentation, ensure_ascii=False)],
-                   check=True, capture_output=True, text=True, timeout=60)
+    r = subprocess.run([OPENCLAW, "message", "send", "--channel", "telegram", "--target", chat, "--silent",
+                        "--message", text, "--presentation", json.dumps(presentation, ensure_ascii=False)],
+                       capture_output=True, text=True, timeout=60)
+    if r.returncode:
+        raise SystemExit("send failed (exit %d): %s" % (r.returncode, (r.stderr or r.stdout).strip()[-300:]))
 
 
 def run(stem, now=None, desk=None, dry=False, send=send_message):
-    desk = desk or DESKS[stem.split("-")[0]]
+    agent = stem.split("-")[0]
+    desk = desk or dict(DESKS[agent], chat=chat_for(agent))
     day = (now or datetime.now(timezone.utc)).astimezone(TZ).strftime("%Y-%m-%d")
     name = "%s-%s" % (stem, day)
     f = desk["folder"] / (name + ".md")

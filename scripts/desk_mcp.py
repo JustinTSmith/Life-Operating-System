@@ -12,6 +12,7 @@ import json
 import re
 import subprocess
 import sys
+import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -82,25 +83,38 @@ def run_agent(argv):
     return r.stdout.strip()
 
 
+NOTE_MAX = 500
+RUNNING = set()  # keys with an agent call in flight; a second press must not run the agent twice
+RUNNING_LOCK = threading.Lock()
+
+
 def desk_act(key, note=None, now=None, desks=DESKS, run=run_agent):
     """Hand one of today's open items to the agent that owns it (T36). The agent acts and logs it."""
     today = desk_today(now, desks)
-    for d in today["desks"]:
-        for a in d["archives"]:
-            for s in a.get("sections", ()):
-                for i in s["items"]:
-                    if i["key"] != key:
-                        continue
-                    if i["done"]:
-                        return {"ok": False, "key": key, "error": "already done (in %s-actions.md)" % d["agent"]}
-                    msg = "From the Claude desk: do %s." % key + (" %s" % note.strip() if note and note.strip() else "")
-                    argv = [OPENCLAW, "agent", "--agent", d["agent"], "--session-key",
-                            "agent:%s:desk-%s" % (d["agent"], today["date"]), "--timeout", "540000", "--message", msg]
-                    try:
-                        return {"ok": True, "agent": d["agent"], "key": key, "reply": run(argv)}
-                    except Exception as e:  # noqa: BLE001 — the page shows the failure
-                        return {"ok": False, "key": key, "error": "agent call failed: %s" % e}
-    return {"ok": False, "key": key, "error": "not an item in today's archives"}
+    hits = [(d, i) for d in today["desks"] for a in d["archives"] for s in a.get("sections", ())
+            for i in s["items"] if i["key"] == key]
+    if not hits:
+        return {"ok": False, "key": key, "error": "not an item in today's archives"}
+    if len(hits) > 1:  # a repeated section title or restarted numbering: refuse rather than guess
+        return {"ok": False, "key": key, "error": "ambiguous key: %d items share it; reply in Telegram instead" % len(hits)}
+    d, item = hits[0]
+    if item["done"]:
+        return {"ok": False, "key": key, "error": "already done (in %s-actions.md)" % d["agent"]}
+    note = " ".join(str(note or "").split())[:NOTE_MAX]  # one line, bounded
+    with RUNNING_LOCK:
+        if key in RUNNING:
+            return {"ok": False, "key": key, "error": "already running; wait for its reply"}
+        RUNNING.add(key)
+    msg = "From the Claude desk: do %s." % key + (" %s" % note if note else "")
+    argv = [OPENCLAW, "agent", "--agent", d["agent"], "--session-key",
+            "agent:%s:desk-%s" % (d["agent"], today["date"]), "--timeout", "540", "--message", msg]
+    try:
+        return {"ok": True, "agent": d["agent"], "key": key, "reply": run(argv)}
+    except Exception as e:  # noqa: BLE001 — the page shows the failure
+        return {"ok": False, "key": key, "error": "agent call failed: %s" % e}
+    finally:
+        with RUNNING_LOCK:
+            RUNNING.discard(key)
 
 
 TOOLS = [{
@@ -144,13 +158,15 @@ def handle(msg, today, act=desk_act):
     raise LookupError(method)
 
 
-def serve(stdin=sys.stdin, stdout=sys.stdout, today=desk_today, act=desk_act):
-    for line in stdin:
-        if not line.strip():
-            continue
-        msg = json.loads(line)
-        if "id" not in msg:  # a notification: nothing to answer
-            continue
+def serve(stdin=sys.stdin, stdout=sys.stdout, today=desk_today, act=desk_act, threaded=True):
+    lock, workers = threading.Lock(), []
+
+    def write(reply):
+        with lock:
+            stdout.write(json.dumps(reply, ensure_ascii=False) + "\n")
+            stdout.flush()
+
+    def answer(msg):
         reply = {"jsonrpc": "2.0", "id": msg["id"]}
         try:
             reply["result"] = handle(msg, today, act)
@@ -158,8 +174,30 @@ def serve(stdin=sys.stdin, stdout=sys.stdout, today=desk_today, act=desk_act):
             reply["error"] = {"code": -32601, "message": "method not found: %s" % e}
         except Exception as e:  # noqa: BLE001 — answer the call instead of dying, so the page shows the failure
             reply["result"] = {"isError": True, "content": [{"type": "text", "text": str(e)}]}
-        stdout.write(json.dumps(reply, ensure_ascii=False) + "\n")
-        stdout.flush()
+        write(reply)
+
+    for line in stdin:
+        if not line.strip():
+            continue
+        try:
+            msg = json.loads(line)
+        except ValueError:
+            write({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "parse error"}})
+            continue
+        if not isinstance(msg, dict):
+            write({"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "invalid request"}})
+            continue
+        if "id" not in msg:  # a notification: nothing to answer
+            continue
+        slow = msg.get("method") == "tools/call" and (msg.get("params") or {}).get("name") == "desk_act"
+        if slow and threaded:  # an agent call takes minutes; keep answering desk_today meanwhile
+            t = threading.Thread(target=answer, args=(msg,), daemon=True)
+            t.start()
+            workers.append(t)
+        else:
+            answer(msg)
+    for t in workers:  # stdin closed: let in-flight calls answer before exiting
+        t.join()
 
 
 if __name__ == "__main__":
