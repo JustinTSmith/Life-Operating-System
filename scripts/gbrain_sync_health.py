@@ -37,7 +37,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 HOME = Path.home()
@@ -111,6 +111,7 @@ def checks(now, fix=True):
     p.update(funnel_checks(fix))
     p.update(backup_checks(now.timestamp(), BACKUP_LOCAL, BACKUP_OFF, icloud_uploaded))
     p.update(archive_checks(now))
+    p.update(signals_checks(now.timestamp()))
     return p
 
 
@@ -126,6 +127,20 @@ def archive_checks(now, archives=ARCHIVES):
             if (now.hour, now.minute) >= due and not (f.exists() and f.stat().st_size > 200):
                 p[stem + "-missing"] = "no %s for %s - run did not finish" % (f.name, day)
     return p
+
+
+def signals_checks(now_s, runs=Path.home() / ".relationship-signals" / "runs.jsonl"):
+    """The daily relationship-signals refresh: run by hand (Justin, 2026-12-05), so its newest line must be ok and under 8 days old."""
+    try:
+        last = [json.loads(l) for l in runs.read_text().splitlines() if '"refresh"' in l][-1]
+        at = datetime.strptime(last["at"][:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc).timestamp()
+    except (OSError, ValueError, IndexError, KeyError):
+        return {"signals-stale": "relationship-signals: no refresh run on record"}
+    if last.get("status") != "ok":
+        return {"signals-failed": "relationship-signals refresh failed at %s" % last.get("step")}
+    if now_s - at > 8 * 86400:
+        return {"signals-stale": "relationship-signals last refreshed %dh ago" % ((now_s - at) // 3600)}
+    return {}
 
 
 def backup_checks(now_s, local_dir, off_dir, uploaded):
@@ -273,6 +288,15 @@ def _self_test():
     assert decide(a, {"problems": a, "last_sent": 0}, RENAG_S) is not None    # daily re-nag
     assert decide({}, {"problems": a}, 0).startswith("✅")                     # recovery
     import os, tempfile
+    with tempfile.TemporaryDirectory() as d:
+        r, t0 = Path(d, "runs.jsonl"), 1796500000  # 2026-12-05T19:46:40Z
+        assert "signals-stale" in signals_checks(t0, r)                               # no file
+        r.write_text('{"at":"2026-12-05T19:46:40Z","command":"refresh","status":"ok","step":"all"}\n')
+        assert signals_checks(t0 + 3600, r) == {}
+        assert signals_checks(t0 + 7 * 86400, r) == {}
+        assert "193h" in signals_checks(t0 + 8 * 86400 + 3600, r)["signals-stale"]   # back-dated
+        r.write_text(r.read_text() + '{"at":"2026-12-06T19:46:40Z","command":"refresh","status":"failed","step":"score.mjs"}\n')
+        assert "score.mjs" in signals_checks(t0, r)["signals-failed"]
     with tempfile.TemporaryDirectory() as loc, tempfile.TemporaryDirectory() as off:
         t = time.time()
         assert "db-backup-stale" in backup_checks(t, loc, off, lambda f: True)   # nothing there
