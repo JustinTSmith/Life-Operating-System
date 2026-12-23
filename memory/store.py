@@ -75,11 +75,13 @@ def save_reflection(entry: dict):
 
 
 def get_recent_logs(days=7):
-    """Get recent daily logs."""
+    """Daily logs from the last `days` calendar days, today included, newest first."""
+    today = datetime.now()
+    since = (today - timedelta(days=days - 1)).strftime("%Y-%m-%d")
     init_db()
     conn = get_db()
     rows = conn.execute(
-        "SELECT * FROM daily_logs ORDER BY date DESC LIMIT ?", (days,)
+        "SELECT * FROM daily_logs WHERE date BETWEEN ? AND ? ORDER BY date DESC", (since, today.strftime("%Y-%m-%d"))
     ).fetchall()
     conn.close()
     return [dict(r) for r in rows]
@@ -110,7 +112,7 @@ def analyze_patterns(days=7):
             "avg_sleep_quality": None,
             "one_thing_rate": None,
             "energy_trend": "unknown",
-            "insights": ["No reflection data yet. Start with today's reflection."]
+            "insights": [f"No check-ins in the last {days} days. Start with today's."]
         }
 
     energies = [l["energy"] for l in logs if l["energy"]]
@@ -427,7 +429,7 @@ def determine_mode(patterns: dict) -> dict:
     if not patterns.get("has_data"):
         return {
             "mode": "RECOVERY",
-            "reason": "No data yet. Default to RECOVERY until patterns emerge.",
+            "reason": "No check-ins in the last 7 days, so this is the default, not a reading of your energy.",
             "directive": "Focus on establishing reflection habit and following meal protocol."
         }
 
@@ -467,6 +469,13 @@ def determine_mode(patterns: dict) -> dict:
                 "reason": f"Energy is good ({avg_energy}/10) but execution needs work.",
                 "directive": "Energy supports more, but focus on completing what you start first."
             }
+
+    if avg_energy is None:
+        return {
+            "mode": "RECOVERY",
+            "reason": "No energy score in the last 7 days, so this is the default.",
+            "directive": "Maintain current load. Focus on consistency."
+        }
 
     # Default: cautious build
     return {
