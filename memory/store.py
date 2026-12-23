@@ -76,11 +76,12 @@ def save_reflection(entry: dict):
 
 def get_recent_logs(days=7):
     """Daily logs from the last `days` calendar days, today included, newest first."""
-    since = (datetime.now() - timedelta(days=days - 1)).strftime("%Y-%m-%d")
+    today = datetime.now()
+    since = (today - timedelta(days=days - 1)).strftime("%Y-%m-%d")
     init_db()
     conn = get_db()
     rows = conn.execute(
-        "SELECT * FROM daily_logs WHERE date >= ? ORDER BY date DESC", (since,)
+        "SELECT * FROM daily_logs WHERE date BETWEEN ? AND ? ORDER BY date DESC", (since, today.strftime("%Y-%m-%d"))
     ).fetchall()
     conn.close()
     return [dict(r) for r in rows]

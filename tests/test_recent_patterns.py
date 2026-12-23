@@ -29,7 +29,7 @@ class RecentPatterns(unittest.TestCase):
         self.assertIn("No check-ins in the last 7 days", mode["reason"])
 
     def test_window_is_seven_calendar_days_including_today(self):
-        for n, energy in ((0, 8), (6, 6), (7, 1)):
+        for n, energy in ((-1, 1), (0, 8), (6, 6), (7, 1)):  # -1: a mistyped future date
             store.save_reflection({"date": ago(n), "energy": energy})
         self.assertEqual(store.analyze_patterns(7)["avg_energy"], 7.0)
 
