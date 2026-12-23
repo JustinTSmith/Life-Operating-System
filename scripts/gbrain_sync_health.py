@@ -11,7 +11,8 @@ Checks:
   sync-dead:<src>     dead/failed sync jobs in the last 3h (e.g. Google invalid_grant)
   brain-behind-head   brain index last_commit != git HEAD, with HEAD older than 45 min
   daily-missing       no daily/<today> page after 11:00 (the Operator Briefing ingest)
-  gmail-stale         Gmail ingest watermark more than 2 days old
+  gmail-*             nightly Gmail ingest missed, broken or unloaded; repaired where safe
+                      (gmail_ingest_watchdog.py)
   autopilot-stalled   autopilot heartbeat older than 20 min
   funnel-guard-down   funnel guard on :3132 not answering, or gbrain behind it 5xx
   funnel-route        Tailscale serve / no longer proxies to the guard
@@ -39,6 +40,9 @@ import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # the tests load this file by path
+import gmail_ingest_watchdog  # noqa: E402
 
 HOME = Path.home()
 GB = HOME / ".gbrain"
@@ -92,13 +96,7 @@ def checks(now, fix=True):
         p["daily-missing"] = ("no daily/%s page - Operator Briefing not ingested; see "
                               "~/.openclaw/logs/gbrain-daily-ingest.error.log" % today)
 
-    try:
-        mark = datetime.strptime((GB / "gmail-last-run").read_text().strip(), "%Y/%m/%d")
-        if (now - mark).days > 2:
-            p["gmail-stale"] = "Gmail ingest watermark %s - see ~/.gbrain/gmail-ingest.log" % (
-                mark.date())
-    except (OSError, ValueError) as e:
-        p["gmail-stale"] = "Gmail ingest watermark unreadable: %s" % e
+    p.update(gmail_ingest_watchdog.check(now, fix))
 
     try:
         hb = json.loads((GB / "autopilot.heartbeat.json").read_text())["written_at"]

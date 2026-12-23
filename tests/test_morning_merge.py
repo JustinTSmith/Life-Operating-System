@@ -1,0 +1,124 @@
+import sys, tempfile, unittest
+from datetime import datetime, timezone
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+import morning_merge as m
+
+NOW = datetime(2026, 12, 23, 13, 40, tzinfo=timezone.utc)  # 06:40 UTC-7
+LIFE = """[2026-12-22 05:45:00] start
+[2026-12-22 05:45:50] exit=0
+⚡ OPERATOR BRIEFING — Tuesday, December 22
+🎯 **THE ONE THING**
+yesterday's thing
+[2026-12-23 05:45:00] start
+[2026-12-23 05:45:51] exit=0
+⚡ OPERATOR BRIEFING — Wednesday, December 23
+Mode: **RECOVERY** — keep it light.
+
+🎯 **THE ONE THING**
+Rest before the flight.
+
+📌 **SUPPORT TASKS**
+- not wanted
+
+💪 **TRAINING**
+Easy walk.
+"""
+EA = "**🎯 Decisions**\n1 - Pick a pool\n\nSources: Gmail ✓, Notion ✓\n---\nprivate run notes"
+COS = "**🧭 Chief of Staff — Wed 23 Dec**\n\n**🔥 Today**\n1 - Call the client\n\n**🌙 Overnight**\n2 - Memo written → read it\n\nAgents: none\nFull brief: page by the cloud brief\nSources: Notion ✓ · GitHub ✗ (401, parked) · model x\n---\nnotes"
+
+
+EVENTS = [{"type": "energy", "at": "2026-12-20T15:00:00+00:00", "payload": {"value": 6}, "action_text": None}]
+COACH = {"events": EVENTS, "one": "", "loops": [{"status": "done", "description": "old"}]}
+
+
+class Merge(unittest.TestCase):
+    def setUp(self):
+        d = Path(tempfile.mkdtemp())
+        self.p = {"life": d / "life.log", "ea": d / "ea-brief-2026-12-23.md", "cos": d / "cos-brief-2026-12-23.md",
+                  "overnight": d / "cos-overnight-2026-12-22.md"}
+        for k, t in (("life", LIFE), ("ea", EA), ("cos", COS)):
+            self.p[k].write_text(t)
+
+    def test_three_labelled_sections_in_order_without_run_notes(self):
+        t, missing = m.build(self.p, NOW, lambda now: COACH)
+        self.assertEqual(missing, [])
+        self.assertLess(t.index("LIFEOS"), t.index("EXECUTIVE ASSISTANT"))
+        self.assertLess(t.index("EXECUTIVE ASSISTANT"), t.index("CHIEF OF STAFF"))
+        for want in ("Rest before the flight.", "Easy walk.", "1 - Pick a pool", "1 - Call the client"):
+            self.assertIn(want, t)
+        for no in ("not wanted", "yesterday's thing", "run notes", "Full brief", "🧭 Chief of Staff — Wed"):
+            self.assertNotIn(no, t)
+
+    def test_only_failing_sources_are_named(self):
+        t, _ = m.build(self.p, NOW, lambda now: COACH)
+        self.assertIn("GitHub ✗ (401, parked)", t)
+        self.assertNotIn("Gmail ✓", t)
+
+    def test_missing_or_stale_input_is_flagged_not_hidden(self):
+        self.p["ea"].unlink()
+        self.p["life"].write_text(LIFE.split("[2026-12-23")[0])  # only yesterday's run
+        t, missing = m.build(self.p, NOW, lambda now: COACH)
+        self.assertEqual(missing, ["life", "ea"])
+        self.assertEqual(t.count("⚠️ No update"), 2)
+        self.assertNotIn("yesterday's thing", t)
+
+    def test_failed_life_run_is_missing(self):
+        self.p["life"].write_text("[2026-12-23 05:45:00] start\n[2026-12-23 06:00:00] exit=124\n")
+        self.assertEqual(m.build(self.p, NOW, lambda now: COACH)[1], ["life"])
+
+    def test_overnight_is_its_own_section_and_keeps_its_numbers(self):
+        t, _ = m.build(self.p, NOW, lambda now: COACH)
+        self.assertEqual(t.count("Overnight") + t.count("OVERNIGHT"), 1)
+        self.assertLess(t.index("🌙 OVERNIGHT"), t.index("2 - Memo written"))
+        self.assertLess(t.index("2 - Memo written"), t.index("EXECUTIVE ASSISTANT"))
+        self.assertIn("Agents: none", t[t.index("CHIEF OF STAFF"):])
+
+    def test_overnight_without_a_block_reads_the_archive_or_says_it_failed(self):
+        self.p["cos"].write_text("**🔥 Today**\n1 - Call the client\n---\n")
+        self.assertIn("⚠️ No report", m.build(self.p, NOW, lambda now: COACH)[0])
+        self.p["overnight"].write_text("Nothing suitable tonight.\n---\nprivate notes")
+        t, _ = m.build(self.p, NOW, lambda now: COACH)
+        self.assertIn("Nothing suitable tonight.", t)
+        self.assertNotIn("private notes", t)
+
+    def test_monday_looks_for_fridays_overnight_run(self):
+        monday = datetime(2026, 12, 21, 14, 1, tzinfo=timezone.utc)
+        self.assertEqual(m.paths(monday)["overnight"].name, "cos-overnight-2026-12-18.md")
+        self.assertEqual(m.paths(NOW)["overnight"].name, "cos-overnight-2026-12-22.md")
+
+    def test_coach_shows_last_check_in_and_only_open_loops(self):
+        t = m.coach(COACH, NOW)
+        for want in ("Not set yet.", "Sun 20 Dec (3 days ago), energy 6/10", "No evening check-in last night.", "None open."):
+            self.assertIn(want, t)
+        close = {"type": "evening_closed", "at": "2026-12-23T04:00:00+00:00", "payload": {"sleep": 7, "food": 5, "outcome": "done"}, "action_text": "Walk"}
+        t = m.coach({"events": EVENTS + [close], "one": "Write it", "loops": [{"status": "open", "description": "Call the bank", "due_date": "2026-12-24"}]}, NOW)
+        for want in ("Write it", "yesterday", "sleep 7/10, food 5/10", "• Call the bank (due 2026-12-24)"):
+            self.assertIn(want, t)
+        self.assertNotIn("No evening check-in", t)
+
+    def test_coach_never_answered(self):
+        self.assertIn("No check-in answered in the last 60 days.", m.coach({"events": [], "one": "", "loops": []}, NOW))
+
+    def test_failed_coach_lookup_is_said_and_keeps_the_brief(self):
+        def broken(now):
+            raise OSError("no database")
+        t, missing = m.build(self.p, NOW, broken)
+        self.assertIn("⚠️ Couldn't read the coach's records.", t)
+        self.assertIn("1 - Pick a pool", t)
+        self.assertEqual(missing, [])
+
+    def test_blank_line_after_every_heading_and_wider_gap_between_sections(self):
+        lines = m.build(self.p, NOW, lambda now: COACH)[0].split("\n")
+        heads = [i for i, l in enumerate(lines) if m.HEADING.match(l)]
+        self.assertGreaterEqual(len(heads), 10)
+        for i in heads:
+            self.assertEqual(lines[i + 1], "", lines[i])
+        for i in (i for i in heads if "━━" in lines[i]):
+            self.assertEqual(lines[i - 3:i], ["", m.GAP, ""])
+        self.assertFalse(m.HEADING.match("• **2:00 PM** call"))
+        self.assertFalse(m.HEADING.match("Mode: **RECOVERY** today"))
+
+
+if __name__ == "__main__":
+    unittest.main()
