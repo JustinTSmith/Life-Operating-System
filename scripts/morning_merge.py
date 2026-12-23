@@ -2,7 +2,8 @@
 """One morning message: LifeOS, overnight work, Executive Assistant, Chief of Staff and coach, each under its own heading.
 
 The three runs still write their own output (replies, buttons and the gbrain ingest read it); only
-their separate Telegram posts are off. No model call here.
+their separate Telegram posts are off. Each desk's "Do this" buttons follow the brief, in that desk's
+own chat, because a tap is answered by the agent in the chat it lands in. No model call here.
 
     python3 scripts/morning_merge.py             # wait for all three (up to WAIT), then send
     python3 scripts/morning_merge.py --dry-run   # print now
@@ -17,7 +18,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from daily_log_bridge import fetch, local_day, row_for  # noqa: E402
-from desk_buttons import DESKS, HOME, chat_for, send_message  # noqa: E402
+from desk_buttons import DESKS, HOME, chat_for, run as buttons, send_message  # noqa: E402
 from desk_mcp import TZ  # noqa: E402
 
 WAIT = 20 * 60
@@ -149,6 +150,14 @@ def main(dry=False):
     if dry:
         return text
     send_message(chat_for("ea"), text, {}, silent=False)
+    failed = []
+    for stem in ("ea-brief", "cos-brief"):
+        try:
+            buttons(stem, split=True)
+        except (SystemExit, OSError, ValueError, subprocess.SubprocessError) as e:
+            failed.append("%s buttons failed: %s" % (stem, e))
+    if failed:
+        raise SystemExit("brief sent, but " + "; ".join(failed))
     return "sent; missing: %s" % (", ".join(missing) or "none")
 
 

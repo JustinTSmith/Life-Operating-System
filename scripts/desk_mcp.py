@@ -22,7 +22,7 @@ DESKS = (  # (agent, memory folder, archive stems shown in order, actions log)
     ("ea", HOME / ".openclaw/workspace-ea/memory", ("ea-brief", "ea-wrap"), "ea-actions.md"),
     ("cos", HOME / ".openclaw/workspace-cos/memory", ("cos-brief", "cos-wrap"), "cos-actions.md"),
 )
-HEADER = re.compile(r"^\*\*(.+?)\*\*\s*$")
+HEADER = re.compile(r"^\*\*(.+?)\*\*\s*(?:\([^)]*\))?$")  # "**📅 Today** (Eastern)" is a heading too
 NUMBERED = re.compile(r"^(\d+)\s*[-.)]\s+(.*)$")
 BULLET = re.compile(r"^[•*-]\s+(.*)$")
 

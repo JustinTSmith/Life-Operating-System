@@ -56,6 +56,10 @@ class Parse(unittest.TestCase):
         self.assertEqual([i["key"] for i in today], ["ea-brief-2026-12-03#today-1", "ea-brief-2026-12-03#today-2"])
         self.assertEqual(today[0]["text"], "**11:00** Sam Example research interview, Zoom, 20 min.")
 
+    def test_heading_with_a_note_in_brackets_starts_a_section(self):
+        secs = desk.parse_archive("**🎯 Decisions**\n1 - Pick one\n\n**📅 Today** (Eastern, on the road)\n• **2:00 PM** call", "x")
+        self.assertEqual([(s["slug"], len(s["items"])) for s in secs], [("decisions", 1), ("today", 1)])
+
     def test_run_notes_below_the_rule_are_ignored(self):
         texts = [i["text"] for s in desk.parse_archive(BRIEF, "x") for i in s["items"]]
         self.assertNotIn("not an item", texts)

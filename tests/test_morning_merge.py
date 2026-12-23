@@ -119,6 +119,33 @@ class Merge(unittest.TestCase):
         self.assertFalse(m.HEADING.match("• **2:00 PM** call"))
         self.assertFalse(m.HEADING.match("Mode: **RECOVERY** today"))
 
+    def send_all(self, broken=()):
+        sent = []
+        def buttons(stem, split):
+            if stem in broken:
+                raise SystemExit("send failed")
+            sent.append((stem, split))
+            return "sent"
+        old = m.build, m.send_message, m.buttons, m.chat_for
+        m.build = lambda files, now: ("the brief", [])
+        m.send_message = lambda chat, text, pres, silent: sent.append(text)
+        m.buttons, m.chat_for = buttons, lambda a: "chat"
+        try:
+            m.main()
+        except SystemExit as e:
+            sent.append("exit: %s" % e)
+        finally:
+            m.build, m.send_message, m.buttons, m.chat_for = old
+        return sent
+
+    def test_buttons_follow_the_brief_one_message_each(self):
+        self.assertEqual(self.send_all(), ["the brief", ("ea-brief", True), ("cos-brief", True)])
+
+    def test_one_failed_button_post_is_reported_and_does_not_stop_the_other(self):
+        sent = self.send_all(broken=("ea-brief",))
+        self.assertEqual(sent[:2], ["the brief", ("cos-brief", True)])
+        self.assertIn("ea-brief buttons failed", sent[2])
+
 
 if __name__ == "__main__":
     unittest.main()
