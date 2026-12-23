@@ -54,15 +54,18 @@ def describe(item_text, written=None):
     return " ".join(written.split()[:WORDS]).rstrip(".,:;")
 
 
-def send_message(chat, text, presentation):
-    r = subprocess.run([OPENCLAW, "message", "send", "--channel", "telegram", "--target", chat, "--silent",
-                        "--message", text, "--presentation", json.dumps(presentation, ensure_ascii=False)],
-                       capture_output=True, text=True, timeout=60)
+def send_message(chat, text, presentation, silent=True):
+    cmd = [OPENCLAW, "message", "send", "--channel", "telegram", "--target", chat, "--message", text, "--json"] + ["--silent"] * silent
+    if presentation.get("blocks"):
+        cmd += ["--presentation", json.dumps(presentation, ensure_ascii=False)]
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
     if r.returncode:
         raise SystemExit("send failed (exit %d): %s" % (r.returncode, (r.stderr or r.stdout).strip()[-300:]))
+    m = re.search(r'"messageId":\s*"?(\d+)', r.stdout)
+    return m and m.group(1)
 
 
-def run(stem, now=None, desk=None, dry=False, send=send_message):
+def run(stem, now=None, desk=None, dry=False, send=send_message, split=False):
     agent = stem.split("-")[0]
     desk = desk or dict(DESKS[agent], chat=chat_for(agent))
     day = (now or datetime.now(timezone.utc)).astimezone(TZ).strftime("%Y-%m-%d")
@@ -89,9 +92,16 @@ def run(stem, now=None, desk=None, dry=False, send=send_message):
                                          desk["name"], "brief" if stem.endswith("brief") else "wrap")
     if dry:
         return json.dumps({"chat": desk["chat"], "text": text, "presentation": pres}, ensure_ascii=False, indent=1)
+    if split:
+        # Telegram/OpenClaw clears the whole keyboard when any button on a message is tapped (the
+        # "reusable" flag did not stop it, 2026-12-14). One message per button keeps each tap independent.
+        send(desk["chat"], text, {"blocks": []})
+        for b in btns:
+            send(desk["chat"], b["label"], {"blocks": [{"type": "buttons", "buttons": [{"label": "Do this", "value": b["value"]}]}]})
+        return "sent %d single-button messages for %s" % (len(btns), name)
     send(desk["chat"], text, pres)
     return "sent %d buttons for %s" % (len(btns), name)
 
 
 if __name__ == "__main__":
-    print(run(sys.argv[1], dry="--dry-run" in sys.argv))
+    print(run(sys.argv[1], dry="--dry-run" in sys.argv, split="--together" not in sys.argv))

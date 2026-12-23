@@ -1,0 +1,223 @@
+"""Tests for scripts/auto_send.py (spec/SPEC-one-tap-send.md, earned auto-send). Run: python3 tests/test_auto_send.py"""
+import copy
+import sys
+import unittest
+import unittest.mock
+from datetime import datetime
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_send_draft import CONF, Base, FakeGog, b64, draft  # noqa: E402
+import auto_send  # noqa: E402
+import draft_cards  # noqa: E402
+import send_draft  # noqa: E402
+
+CONF = dict(CONF, manual=["wife@home.test"])
+NOON = int(datetime(2027, 1, 15, 12, 0, tzinfo=send_draft.zone()).timestamp())
+
+
+def sent_mail(to="Kim <kim@x.test>", text="Can we talk Tuesday?", labels=("SENT",), at=NOON - 7200, frm="me@x.test"):
+    return {"id": "s0", "threadId": "t1", "labelIds": list(labels), "internalDate": str(at * 1000), "payload": {
+        "mimeType": "text/plain", "headers": [{"name": "To", "value": to}, {"name": "From", "value": frm}], "body": {"data": b64(text)}}}
+
+
+class Gog(FakeGog):
+    thread = None
+
+    def __call__(self, *a):
+        if a[:2] == ("thread", "get"):
+            return {"thread": {"messages": copy.deepcopy(self.thread)}}
+        return super().__call__(*a)
+
+
+class Auto(Base):
+    def setUp(self):
+        super().setUp()
+        self.gog = Gog(d1=self.mail())
+        self.gog.thread = [sent_mail(), sent_mail(to="me@x.test", frm="Kim <kim@x.test>", text="Tuesday at 3 works.", labels=("INBOX",), at=NOON - 3600)]
+        self.logs["ea"].write_text("- x | reply [scheduling] | d1\n")
+        for i in range(50):
+            self.old("old%d" % i)
+        auto_send.switch(True, self.dir)
+
+    def mail(self, html="<p>Tuesday at 3 it is.</p>", **kw):
+        return dict(draft(html=html, plain=None, **kw), internalDate=str((NOON - 600) * 1000))
+
+    def old(self, card, last="sent", **more):
+        send_draft.log(self.dir, "carded", card, draft=card, fp="f", chat="-100", desk="ea", msg="1", sendable=True, to="a", subject="b", thread="t")
+        send_draft.log(self.dir, last, card, **more)
+
+    def scan(self, now=NOON):
+        return draft_cards.run(gog=self.gog, conf=CONF, folder=self.dir, logs=self.logs, now=now,
+                               send=lambda *a, **k: self.posts.append(a) or "55")
+
+    def labels(self, i=-1):
+        return [b["label"] for x in self.posts[i][2]["blocks"] for b in x["buttons"]]
+
+    def is_auto(self, **mail):
+        if mail:
+            self.gog.drafts["d1"] = self.mail(**mail)
+        self.scan()
+        return "Cancel" in self.labels()
+
+
+class Rules(Auto):
+    def test_everything_right_gets_a_cancel_card(self):
+        self.assertTrue(self.is_auto())
+        self.assertIn("Sending at 12:10", self.posts[0][1])
+
+    def test_off_by_default(self):
+        (self.dir / "auto.json").unlink()
+        self.assertFalse(self.is_auto())
+
+    def test_needs_fifty_taps_not_counting_automatic_ones(self):
+        ledger = self.dir / "ledger.jsonl"
+        ledger.write_text("\n".join(ledger.read_text().split("\n")[2:]))
+        self.old("a1", auto=True)
+        self.assertFalse(self.is_auto())
+
+    def test_two_percent_edited_is_too_many(self):
+        self.old("e1", "edited")
+        self.old("e2", "edited")
+        self.assertFalse(self.is_auto())
+
+    def test_one_edit_in_fifty_one_is_under_two_percent(self):
+        self.old("e1", "edited")
+        self.assertTrue(self.is_auto())
+
+    def test_needs_the_agents_tag_on_this_draft(self):
+        self.logs["ea"].write_text("- x | reply | d1\n- y | other [scheduling] | d10\n")
+        self.assertFalse(self.is_auto())
+
+    def test_one_recipient_no_copies_or_files(self):
+        for kw in ({"to": "kim@x.test, sam@x.test"}, {"Cc": "sam@x.test"}, {"Bcc": "sam@x.test"}, {"Reply-To": "other@x.test"}, {"files": ["a.pdf"]}):
+            with self.subTest(kw):
+                self.setUp()
+                self.assertFalse(self.is_auto(**kw))
+
+    def test_he_must_have_written_to_them_in_this_thread(self):
+        for first in (sent_mail(to="sam@x.test"), sent_mail(labels=("INBOX",)), sent_mail(labels=("SENT", "DRAFT"))):
+            with self.subTest(first["labelIds"]):
+                self.setUp()
+                self.gog.thread[0] = first
+                self.assertFalse(self.is_auto())
+
+    def test_manual_list_and_airbnb(self):
+        for who in ("wife@home.test", "Guest <abc@guest.airbnb.com>", "x@airbnb.com"):
+            with self.subTest(who):
+                self.setUp()
+                self.gog.thread[0] = sent_mail(to=who)
+                self.assertFalse(self.is_auto(to=who))
+
+    def test_no_manual_list_configured_means_no(self):
+        with unittest.mock.patch.dict(CONF):
+            del CONF["manual"]
+            self.assertFalse(self.is_auto())
+
+    def test_money_or_legal_words_in_draft_subject_or_last_message(self):
+        for word in ("$40", "40 CAD", "5k", "€9", "invoice", "refund", "contract", "NDA", "lawyer", "claim", "price", "salary", "agreement"):
+            with self.subTest(word):
+                self.setUp()
+                self.assertFalse(self.is_auto(html="<p>About the %s.</p>" % word))
+                self.setUp()
+                self.gog.thread[-1] = sent_mail(text="About the %s" % word, labels=("INBOX",), at=NOON - 3600)
+                self.assertFalse(self.is_auto())
+        self.setUp()
+        self.assertFalse(self.is_auto(Subject="Your refund"))
+
+    def test_a_thread_it_cannot_read_means_no(self):
+        self.gog.thread = [{"broken": 1}]
+        self.assertFalse(self.is_auto())
+
+    def test_only_in_the_day_and_five_a_day(self):
+        self.scan(now=NOON + 9 * 3600)
+        self.assertNotIn("Cancel", self.labels())
+        self.setUp()
+        with unittest.mock.patch.object(send_draft.time, "time", lambda: NOON - 60):
+            for i in range(5):
+                self.old("auto%d" % i, auto=True)
+        self.assertFalse(self.is_auto())
+
+
+class Window(Auto):
+    def test_sends_after_ten_minutes_once_and_says_so(self):
+        self.scan()
+        self.scan(now=NOON + 599)
+        self.assertEqual(self.gog.sent, [])
+        self.scan(now=NOON + 600)
+        self.scan(now=NOON + 900)
+        self.assertEqual(len(self.gog.sent), 1)
+        self.assertIn("Sent", self.posts[-1][1])
+        self.assertTrue(self.events("sent")[-1]["auto"])
+
+    def test_cancel_stops_it_and_switches_auto_send_off(self):
+        self.scan()
+        self.assertEqual(send_draft.tap(self.events("carded")[-1]["card"], "no", "7", "-100", "55", gog=self.gog, conf=CONF, folder=self.dir)["status"], "declined")
+        self.scan(now=NOON + 700)
+        self.assertEqual((self.gog.sent, auto_send.is_on(self.dir)), ([], False))
+
+    def test_switched_off_during_the_wait(self):
+        self.scan()
+        auto_send.switch(False, self.dir)
+        self.scan(now=NOON + 700)
+        self.assertEqual(self.gog.sent, [])
+        self.assertIn("Send", self.labels())  # a fresh card to tap
+
+    def test_new_reply_or_edit_during_the_wait_needs_a_tap(self):
+        self.scan()
+        self.gog.thread.append(sent_mail(text="Actually, what is the price?", labels=("INBOX",), at=NOON + 60))
+        self.scan(now=NOON + 700)
+        self.assertEqual((self.gog.sent, self.labels()), ([], ["Send", "Not this one"]))
+        self.setUp()
+        self.scan()
+        self.gog.drafts["d1"] = self.mail(html="<p>Wednesday.</p>")
+        self.scan(now=NOON + 700)
+        self.assertEqual(self.gog.sent, [])
+
+    def test_unclear_send_switches_it_off(self):
+        self.scan()
+        self.gog.fail_send = RuntimeError("timeout")
+        self.scan(now=NOON + 700)
+        self.scan(now=NOON + 1000)
+        self.assertEqual((len(self.gog.sent), auto_send.is_on(self.dir)), (1, False))
+
+    def test_the_cancel_card_makes_a_sound(self):
+        loud = []
+        draft_cards.run(gog=self.gog, conf=CONF, folder=self.dir, logs=self.logs, now=NOON,
+                        send=lambda *a, **k: loud.append(k.get("silent", True)) or "55")
+        self.assertEqual(loud, [False])
+
+    def test_a_run_hours_late_waits_for_a_tap(self):
+        self.scan()
+        self.scan(NOON + 3 * 3600)
+        self.assertEqual(self.gog.sent, [])
+        self.assertIn("held", [e["event"] for e in send_draft.load(self.dir)])
+
+    def test_late_run_after_hours_waits_for_a_tap(self):
+        self.scan()
+        self.scan(now=NOON + 9 * 3600)
+        self.assertEqual(self.gog.sent, [])
+
+
+class Ask(Auto):
+    def test_asks_once_and_only_a_tap_turns_it_on(self):
+        (self.dir / "auto.json").unlink()
+        self.scan()
+        self.scan()
+        asks = [p for p in self.posts if "auto-send" in p[1].lower()]
+        self.assertEqual(len(asks), 1)
+        card = next(e["card"] for e in self.events("carded") if e["draft"] == auto_send.QUESTION)
+        self.assertFalse(auto_send.is_on(self.dir))
+        self.assertEqual(send_draft.tap(card, "go", "8", "-100", "55", gog=self.gog, conf=CONF, folder=self.dir)["status"], "refused")
+        send_draft.tap(card, "go", "7", "-100", "55", gog=self.gog, conf=CONF, folder=self.dir)
+        self.assertTrue(auto_send.is_on(self.dir))
+
+    def test_not_asked_before_it_is_earned(self):
+        (self.dir / "auto.json").unlink()
+        (self.dir / "ledger.jsonl").unlink()
+        self.scan()
+        self.assertEqual(len(self.posts), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

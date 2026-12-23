@@ -81,6 +81,15 @@ class Buttons(unittest.TestCase):
         self.assertEqual(self.run_it(), "nothing open")
         self.assertEqual(self.sent, [])
 
+    def test_split_sends_one_button_per_message(self):
+        out = buttons.run("ea-brief", NOW, desk=self.desk, send=lambda *a: self.sent.append(a), split=True)
+        self.assertIn("single-button", out)
+        self.assertEqual(self.sent[0][2], {"blocks": []})  # header, no buttons
+        for msg in self.sent[1:]:
+            self.assertEqual(len(msg[2]["blocks"]), 1)
+            self.assertEqual(len(msg[2]["blocks"][0]["buttons"]), 1)
+            self.assertTrue(msg[2]["blocks"][0]["buttons"][0]["value"].startswith("do "))
+
     def test_nothing_open_sends_nothing(self):
         (self.mem / "ea-actions.md").write_text(
             ACTIONS + "- 2026-12-04 09:30 | telegram | ea-brief-2026-12-04#decisions-2 | x | -\n"
