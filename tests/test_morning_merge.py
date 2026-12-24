@@ -101,7 +101,7 @@ class Merge(unittest.TestCase):
         quiet = dict(COACH, events=[dict(EVENTS[0], at="2026-12-19T15:00:00+00:00")])  # 20th, 21st and 22nd missed; the 23rd isn't due yet
         lines = m.build(self.p, NOW, lambda now: quiet)[0].split("\n")
         self.assertEqual(lines[:2], ["**☀️ Morning brief — Wed 23 Dec**",
-                                     "🤝 Coach check-ins unanswered for 3 days, so agents are on repairs only. One answered check-in lifts it."])
+                                     "🤝 Morning check-ins unanswered for 3 days. One reply restarts them."])
 
     def test_two_missed_mornings_add_no_line(self):
         self.assertIsNone(m.quiet(COACH, NOW))
@@ -116,6 +116,13 @@ class Merge(unittest.TestCase):
 
     def test_coach_never_answered(self):
         self.assertIn("No check-in answered in the last 60 days.", m.coach({"events": [], "one": "", "loops": []}, NOW))
+
+    def test_damaged_coach_records_are_said_and_keep_the_brief(self):
+        for bad in (dict(COACH, loops=[{"description": "no status"}]), dict(COACH, events=[{"type": "energy", "at": "not a date", "payload": {}}])):
+            t, missing = m.build(self.p, NOW, lambda now: bad)
+            self.assertIn("⚠️ Couldn't read the coach's records.", t)
+            self.assertIn("1 - Pick a pool", t)
+            self.assertNotIn("unanswered", t)
 
     def test_failed_coach_lookup_is_said_and_keeps_the_brief(self):
         def broken(now):

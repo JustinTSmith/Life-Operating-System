@@ -23,7 +23,7 @@ from desk_buttons import DESKS, HOME, chat_for, run as buttons, send_message  # 
 from desk_mcp import TZ  # noqa: E402
 
 WAIT = 20 * 60
-QUIET = 3  # missed mornings before the brief says so and agents hold new builds
+QUIET = 3  # missed mornings before the brief says so
 LIFE_BLOCKS = ("THE ONE THING", "TRAINING", "SYSTEM")
 HEADS = (("life", "⚡ LIFEOS"), ("overnight", "🌙 OVERNIGHT"), ("ea", "📬 EXECUTIVE ASSISTANT"),
          ("cos", "🧭 CHIEF OF STAFF"), ("coach", "🤝 ACCOUNTABILITY COACH"))
@@ -124,8 +124,7 @@ def quiet(d, now):
     missed = (now.astimezone(TZ).date() - datetime.strptime(max(days), "%Y-%m-%d").date()).days - 1 if days else None
     if days and missed < QUIET:
         return None
-    return ("🤝 Coach check-ins unanswered for %s, so agents are on repairs only. One answered check-in lifts it."
-            % ("%d days" % missed if days else "over 60 days"))
+    return "🤝 Morning check-ins unanswered for %s. One reply restarts them." % ("%d days" % missed if days else "over 60 days")
 
 
 def drafts_waiting(ledger):
@@ -141,11 +140,12 @@ def build(files, now, coach_data=coach_data):
     cos = desk(text["cos"] or "")
     try:
         records = coach_data(now)
+        coached, line = coach(records, now), quiet(records, now)
     except (OSError, subprocess.SubprocessError, ValueError, KeyError):
-        records = None
+        coached, line = "⚠️ Couldn't read the coach's records.", None
     for k, head in HEADS:
         if k == "coach":
-            body = coach(records, now) if records else "⚠️ Couldn't read the coach's records."
+            body = coached
         elif k == "overnight":
             body = overnight(cos, text[k])
         elif k == "cos":
@@ -159,7 +159,7 @@ def build(files, now, coach_data=coach_data):
             body = "\n\n".join(filter(None, [drafts_waiting(text.get("send")), body]))
         parts.append("**━━ %s ━━**\n\n%s" % (head, spaced(body)))
     title = "**☀️ Morning brief — %s**" % now.astimezone(TZ).strftime("%a %-d %b")
-    title = "\n".join(filter(None, [title, records and quiet(records, now)]))
+    title = "\n".join(filter(None, [title, line]))
     return ("\n\n%s\n\n" % GAP).join([title] + parts), missing
 
 
