@@ -337,10 +337,12 @@ class Levels(Leveled):
         self.assertIn("No Send button", self.posts[0][1])
         self.assertFalse(self.events("carded")[-1]["sendable"])
 
-    def test_the_command_line_only_lowers(self):
+    def test_the_command_line_sets_0_to_2_in_either_direction_never_3(self):
+        for n in (1, 2, 0, 2):
+            auto_send.main(["level", "reply", str(n)], self.dir)
+            self.assertEqual(auto_send.level("reply", self.dir), n)
         auto_send.main(["level", "reply", "1"], self.dir)
-        self.assertEqual(auto_send.level("reply", self.dir), 1)
-        for args in (["level", "reply", "2"], ["level", "scheduling", "3"], ["level", "nope", "0"], ["level", "reply", "x"], ["on"], ["level", "first_contact", "3"]):
+        for args in (["level", "scheduling", "3"], ["level", "first_contact", "3"], ["level", "nope", "0"], ["level", "reply", "x"], ["on"]):
             with self.subTest(args), self.assertRaises(SystemExit):
                 auto_send.main(args, self.dir)
         self.assertEqual([auto_send.level(k, self.dir) for k in ("reply", "scheduling")], [1, 2])
@@ -350,7 +352,8 @@ class Levels(Leveled):
         self.levels(reply=3)
         with self.assertRaises(SystemExit):
             auto_send.main(["level", "reply", "3"], self.dir)
-
+        auto_send.main(["level", "reply", "2"], self.dir)
+        self.assertEqual(auto_send.level("reply", self.dir), 2)
 
 class KindAsk(Leveled):
     def asks(self):

@@ -3,12 +3,12 @@
 
     python3 scripts/auto_send.py          # is it on, and has it been earned?
     python3 scripts/auto_send.py off      # always works; there is no "on" here, only his tap
-    python3 scripts/auto_send.py level <guest|first_contact|scheduling|reply> <0-2>   # lowers only
+    python3 scripts/auto_send.py level <guest|first_contact|scheduling|reply> <0-2>   # sets 0 to 2; only his tap sets 3
     python3 scripts/auto_send.py report [--json]   # per kind: level, cards, sends by tap, edit rate, time to decision
 
 Levels (spec/SPEC-autonomy-levels.md): 0 no card, 1 card without Send, 2 card with Send (a missing kind),
-3 auto-send while "on". Only his tap on a question card raises one.
-# shortcut: an agent with shell access could still edit auto.json; the guard is the tap path and the lack of a raising command.
+3 auto-send while "on". Level 2 is the baseline (every send needs his tap); only his tap on a question card sets 3.
+# shortcut: an agent with shell access could still edit auto.json; the guard is the tap path and no command that sets 3.
 """
 import json
 import re
@@ -170,9 +170,7 @@ def _text(r):
 def main(args, folder=send_draft.FOLDER):
     if args == ["off"]:
         switch(False, folder)
-    elif len(args) == 3 and args[0] == "level" and args[1] in KINDS and args[2] in ("0", "1", "2"):
-        if int(args[2]) > level(args[1], folder):
-            raise SystemExit("%s is at level %d. Only a tap on a question card raises a level." % (args[1], level(args[1], folder)))
+    elif len(args) == 3 and args[0] == "level" and args[1] in KINDS and args[2] in ("0", "1", "2"):  # 3 is never set here
         switch(None, folder, **{args[1]: int(args[2])})
     elif args[:1] == ["report"] and args[1:] in ([], ["--json"]):
         r = report(send_draft.load(folder), folder)
