@@ -119,9 +119,9 @@ def _safe(d, logs, conf, gog):
 
 def _decisions(events):
     """Draft cards (question cards left out), when each was first sent, declined, edited or gone, and when each
-    waiting draft's latest card was shown. A card whose draft went missing from Gmail's list neither waits nor counts time."""
+    waiting draft's latest card was shown. A card whose draft went missing from Gmail's list neither waits nor counts time until it is found again."""
     cards = {e["card"]: e for e in events if e["event"] == "carded" and e["draft"] != QUESTION}
-    gone = {e["card"] for e in events if e["event"] == "missing"}
+    gone = {c for c, m in send_draft.marks(events).items() if m == "missing"}
     first = {}
     for e in events:
         if e["event"] in ("sent", "declined", "edited", "gone") and e["card"] in cards and e["card"] not in gone:

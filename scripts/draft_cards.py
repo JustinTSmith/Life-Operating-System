@@ -95,14 +95,16 @@ def send_due(gog, conf, folder, logs, now, send):
 
 
 def missing(folder, ids):
-    """Mark, once, each waiting card whose draft is no longer listed, so it stops counting as waiting on him. A tap still works as before."""
+    """Mark each waiting card whose draft left the list "missing", so it stops counting as waiting on him, and "found"
+    when the draft is listed again. Each mark is logged once per change. A tap works as before either way."""
     with send_draft.locked(folder):
         events = send_draft.load(folder)
-        last, marked = send_draft.states(events), {e["card"] for e in events if e["event"] == "missing"}
+        last, mark = send_draft.states(events), send_draft.marks(events)
         for e in events:
-            if e["event"] == "carded" and e["draft"] != send_draft.QUESTION and e["draft"] not in ids \
-                    and last[e["card"]] == "carded" and e["card"] not in marked:
-                send_draft.log(folder, "missing", e["card"])
+            if e["event"] == "carded" and e["draft"] != send_draft.QUESTION and last[e["card"]] == "carded":
+                now = "found" if e["draft"] in ids else "missing"
+                if now != mark.get(e["card"], "found"):
+                    send_draft.log(folder, now, e["card"])
 
 
 def ask(events, conf, folder, send):

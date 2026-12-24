@@ -666,6 +666,23 @@ class Missing(Base):
         self.cards()
         self.assertEqual(self.events("missing"), [])
 
+    def test_a_draft_listed_again_is_found_once_and_waits_again_from_when_it_was_shown(self):
+        import auto_send
+        shown = self.events("carded")[0]["ts"]
+        self.cards()
+        self.assertEqual(auto_send._decisions(self.events())[2], [])
+        self.gog.drafts["d1"] = self.kept
+        self.cards()
+        self.cards()
+        self.assertEqual([e["event"] for e in self.events() if e["event"] in ("missing", "found")], ["missing", "found"])
+        self.assertEqual(auto_send._decisions(self.events())[2], [shown])
+        del self.gog.drafts["d1"]
+        self.cards()
+        self.gog.drafts["d1"] = self.kept
+        self.cards()
+        self.assertEqual([e["event"] for e in self.events() if e["event"] in ("missing", "found")], ["missing", "found", "missing", "found"])
+        self.assertEqual(send_draft.states(self.events())[self.card], "carded")
+
     def test_a_reappearing_draft_gets_no_second_card(self):
         self.cards()
         self.gog.drafts["d1"] = self.kept
