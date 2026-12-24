@@ -22,6 +22,8 @@ Checks:
   ea-wrap-missing     weekday EA inbox wrap archive absent or under 200 bytes after 16:45
   cos-brief-missing   weekday Chief of Staff brief archive missing after 07:00 (live from 2026-12-07)
   cos-wrap-missing    weekday Chief of Staff wrap archive missing after 17:45 (live from 2026-12-04)
+  trips-stale         booking emails not read into trips/ for over 50h
+  trips-missing       a flight or stay on the calendar has no trip in the brain
 
 It alerts #daily-brief when the set of problems changes, again every 24h while any
 problem persists, and once more on recovery. State and the last result are kept in
@@ -110,7 +112,17 @@ def checks(now, fix=True):
     p.update(backup_checks(now.timestamp(), BACKUP_LOCAL, BACKUP_OFF, icloud_uploaded))
     p.update(archive_checks(now))
     p.update(signals_checks(now.timestamp()))
+    p.update(trips_checks())
     return p
+
+
+def trips_checks(script=HOME / "Workspace/scripts/trips_to_gbrain.py"):
+    """Booking emails -> trips/ pages; the script compares them with the calendar's own flights and stays."""
+    r = subprocess.run([sys.executable, str(script), "check"], capture_output=True, text=True, timeout=120)
+    try:
+        return json.loads(r.stdout)
+    except ValueError:
+        return {"trips-check-error": "trips check failed: %s" % (r.stderr.strip()[-160:] or "no output")}
 
 
 def archive_checks(now, archives=ARCHIVES):
