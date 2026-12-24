@@ -404,8 +404,14 @@ class Levels(Leveled):
         self.scan(now=NOON + 120)
         self.scan(now=NOON + 180)
         self.assertEqual((len(self.posts), self.labels()), (2, ["Send", "Not this one"]))
-        self.assertEqual(send_draft.states(self.events())[bare["card"]], "edited")
+        self.assertEqual(send_draft.states(self.events())[bare["card"]], "superseded")
         self.assertNotIn("bare", self.events("carded")[-1])
+        r = auto_send.report(send_draft.load(self.dir), self.dir)["kinds"]["scheduling"]
+        self.assertEqual((r["edit_rate"], r["median_minutes"]), (0.0, None))
+        self.assertEqual(auto_send.report(send_draft.load(self.dir), self.dir)["undecided"], 1)
+        old = send_draft.tap(bare["card"], "go", "7", "-100", "55", gog=self.gog, conf=CONF, folder=self.dir)
+        self.assertEqual((old["status"], self.gog.sent), ("superseded", []))
+        self.assertEqual(send_draft.tap(self.events("carded")[-1]["card"], "go", "7", "-100", "55", gog=self.gog, conf=CONF, folder=self.dir)["status"], "sent")
 
 
 class KindAsk(Leveled):

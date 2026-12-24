@@ -149,7 +149,7 @@ def scan(dry, only, gog, conf, folder, logs, now, send):
             continue
         mine = [e for e in events if e["event"] == "carded" and e["draft"] == d["id"]]
         desk = desk_of(d, logs, mine)
-        shown = mine and mine[-1]["fp"] == d["fp"] and last[mine[-1]["card"]] not in ("edited", "held") \
+        shown = mine and mine[-1]["fp"] == d["fp"] and last[mine[-1]["card"]] not in ("edited", "held", "superseded") \
             and (last[mine[-1]["card"]] != "carded" or mine[-1]["chat"] == conf.get(desk)) \
             and not (last[mine[-1]["card"]] == "carded" and mine[-1].get("bare") and auto_send.level(mine[-1]["kind"], folder) >= 2)
         if shown or not desk or d["at"] < start or (now - d["at"] < SETTLE and not only):
@@ -175,8 +175,8 @@ def scan(dry, only, gog, conf, folder, logs, now, send):
         with send_draft.locked(folder):
             last = send_draft.states(send_draft.load(folder))  # a tap may have landed while the card was posting
             for e in mine:
-                if last[e["card"]] == "carded":
-                    send_draft.log(folder, "edited", e["card"])
+                if last[e["card"]] == "carded":  # a bare card re-posted for its raised level is no edit
+                    send_draft.log(folder, "superseded" if e.get("bare") and e["fp"] == d["fp"] else "edited", e["card"])
             send_draft.log(folder, "carded", card, draft=d["id"], fp=d["fp"], chat=chat, desk=desk, msg=msg, sendable=sendable,
                            to=d["To"], subject=d["Subject"], thread=d["thread"], kind=kind, **({"bare": True} if bare else {}), **({"auto_at": auto_at} if auto_at else {}))
         if not msg:

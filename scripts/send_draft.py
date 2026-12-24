@@ -30,7 +30,7 @@ QUESTION = "auto-send"  # the "draft" of the one card that asks whether to turn 
 SHOWN = ("From", "To", "Cc", "Bcc", "Reply-To", "Subject")
 FINAL = {"sent": "Already sent.", "declined": "You said not this one, so it stays in Drafts.",
          "edited": "The draft changed after this card. Use the newer card.", "answered": "Already answered.",
-         "held": "This one waits for your tap. Use the newer card.", "gone": "This draft is no longer in Gmail.",
+         "held": "This one waits for your tap. Use the newer card.", "superseded": "A newer card replaced this one. Use the newer card.", "gone": "This draft is no longer in Gmail.",
          "sending": "This send never confirmed. Check Sent in Gmail before sending it again.",
          "unknown": "This send never confirmed. Check Sent in Gmail before sending it again."}
 
