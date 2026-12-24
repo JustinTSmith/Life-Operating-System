@@ -95,15 +95,21 @@ def send_due(gog, conf, folder, logs, now, send):
 
 
 def ask(events, conf, folder, send):
-    """Once, when it has been earned: a card that turns auto-send on. Only his tap can."""
-    if not auto_send.earned(events) or (folder / "auto.json").exists() or any(e.get("draft") == send_draft.QUESTION for e in events):
-        return
+    """Once, when it has been earned: a card that turns auto-send on. Then once for each kind that earns it. Only his tap can."""
+    asked = [e.get("kind") for e in events if e.get("draft") == send_draft.QUESTION]
+    if auto_send.earned(events) and not (folder / "auto.json").exists() and not asked:
+        question(conf, folder, send, "You've sent 50 drafts by tap and changed almost none. Turn on auto-send for scheduling and follow-up replies?")
+    for kind in auto_send.KINDS:
+        if kind not in auto_send.CEILING and kind not in asked and auto_send.level(kind, folder) < 3 and auto_send.earned(events, kind):
+            question(conf, folder, send, "You've sent 50 %s drafts by tap and changed almost none. Turn on auto-send for them?" % kind, kind=kind)
+
+
+def question(conf, folder, send, text, **kind):
     card = secrets.token_hex(8)
-    msg = send(conf["ea"], "You've sent 50 drafts by tap and changed almost none. Turn on auto-send for scheduling and follow-up replies? "
-               "Each one shows a card with Cancel for 10 minutes first. At most 5 a day, 08:00 to 20:00, never about money or legal matters.",
+    msg = send(conf["ea"], text + " Each one shows a card with Cancel for 10 minutes first. At most 5 a day, 08:00 to 20:00, never about money or legal matters.",
                {"blocks": [{"type": "buttons", "buttons": [{"label": "Turn on", "value": "send:go." + card}, {"label": "Keep it off", "value": "send:no." + card}]}]})
     with send_draft.locked(folder):
-        send_draft.log(folder, "carded", card, draft=send_draft.QUESTION, fp="", chat=conf["ea"], desk="ea", msg=msg, sendable=False, to="", subject="", thread="")
+        send_draft.log(folder, "carded", card, draft=send_draft.QUESTION, fp="", chat=conf["ea"], desk="ea", msg=msg, sendable=False, to="", subject="", thread="", **kind)
 
 
 def scan(dry, only, gog, conf, folder, logs, now, send):

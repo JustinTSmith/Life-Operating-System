@@ -255,7 +255,7 @@ class Kinds(Auto):
         self.assertEqual(self.events("carded")[-1]["kind"], "scheduling")
 
 
-class Levels(Auto):
+class Leveled(Auto):
     def kinded(self, kind="scheduling", n=50):
         for i in range(n):
             send_draft.log(self.dir, "carded", "%s%d" % (kind, i), draft="%s%d" % (kind, i), fp="f", chat="-100", desk="ea", msg="1",
@@ -265,6 +265,8 @@ class Levels(Auto):
     def levels(self, on=True, **lv):
         (self.dir / "auto.json").write_text(json.dumps({"on": on, "levels": lv}))
 
+
+class Levels(Leveled):
     def test_level_three_auto_sends_that_kind_once_it_is_earned_for_that_kind(self):
         self.kinded()
         self.levels(scheduling=3)
@@ -290,7 +292,7 @@ class Levels(Auto):
         self.levels(reply=3)
         self.assertEqual(auto_send.level("scheduling", self.dir), 2)
         self.assertFalse(self.is_auto())
-        self.assertEqual(self.labels(), ["Send", "Not this one"])
+        self.assertEqual(self.labels(0), ["Send", "Not this one"])
 
     def test_on_is_still_the_master_switch(self):
         self.kinded()
@@ -334,6 +336,45 @@ class Levels(Auto):
         self.assertTrue(auto_send.is_on(self.dir))
         auto_send.main(["off"], self.dir)
         self.assertEqual((auto_send.is_on(self.dir), auto_send.level("reply", self.dir)), (False, 1))
+
+
+class KindAsk(Leveled):
+    def asks(self):
+        return [e for e in self.events("carded") if e["draft"] == auto_send.QUESTION]
+
+    def test_asks_once_per_earned_kind_and_only_his_tap_raises_it(self):
+        self.kinded("reply")
+        self.kinded("first_contact")
+        self.scan()
+        self.scan(now=NOON + 60)
+        self.assertEqual([e["kind"] for e in self.asks()], ["reply"])
+        card = self.asks()[0]["card"]
+        self.assertEqual(send_draft.tap(card, "go", "8", "-100", "55", gog=self.gog, conf=CONF, folder=self.dir)["status"], "refused")
+        self.assertEqual(auto_send.level("reply", self.dir), 2)
+        send_draft.tap(card, "go", "7", "-100", "55", gog=self.gog, conf=CONF, folder=self.dir)
+        self.assertEqual((auto_send.level("reply", self.dir), auto_send.level("scheduling", self.dir)), (3, 2))
+        self.assertTrue(auto_send.is_on(self.dir))
+
+    def test_his_tap_also_turns_auto_send_on(self):
+        auto_send.switch(False, self.dir)
+        self.kinded("reply")
+        self.scan()
+        send_draft.tap(self.asks()[0]["card"], "go", "7", "-100", "55", gog=self.gog, conf=CONF, folder=self.dir)
+        self.assertTrue(auto_send.is_on(self.dir))
+
+    def test_keep_it_off_changes_nothing(self):
+        self.kinded("reply")
+        self.scan()
+        send_draft.tap(self.asks()[0]["card"], "no", "7", "-100", "55", gog=self.gog, conf=CONF, folder=self.dir)
+        self.assertEqual((auto_send.level("reply", self.dir), auto_send.is_on(self.dir)), (2, True))
+        self.scan(now=NOON + 60)
+        self.assertEqual(len(self.asks()), 1)
+
+    def test_not_asked_when_the_level_is_already_three(self):
+        self.kinded("reply")
+        self.levels(reply=3)
+        self.scan()
+        self.assertEqual(self.asks(), [])
 
 
 if __name__ == "__main__":

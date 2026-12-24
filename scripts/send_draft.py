@@ -336,6 +336,11 @@ def act(card, made, action, gog, folder, auto=False):
         if action == "no" and made.get("auto_at"):
             switch(False, folder)
             return end("declined", "Cancelled. It stays in Drafts, and auto-send is now off.")
+        if made["draft"] == QUESTION and made.get("kind"):  # his tap is the only way a level goes up
+            if action == "go":
+                switch(True, folder, **{made["kind"]: 3})
+            record("answered")
+            return {"status": "answered", "text": "Auto-send for %s drafts is %s." % (made["kind"], "on. Say “auto-send off” any time" if action == "go" else "still off")}
         if made["draft"] == QUESTION:
             switch(action == "go", folder)
             record("answered")
