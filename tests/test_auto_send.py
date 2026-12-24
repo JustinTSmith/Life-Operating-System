@@ -459,6 +459,39 @@ class KindAsk(Leveled):
         send_draft.tap(self.asks()[0]["card"], "no", "7", "-100", "55", gog=self.gog, conf=CONF, folder=self.dir)
         self.assertEqual(auto_send.level("reply", self.dir), 1)
 
+    def answer(self, kind, action, i=-1):
+        card = [e for e in self.asks() if e.get("kind") == kind][i]["card"]
+        return send_draft.tap(card, action, "7", "-100", "55", gog=self.gog, conf=CONF, folder=self.dir)
+
+    def test_off_withdraws_every_grant_so_a_later_yes_turns_on_only_that_kind(self):
+        self.levels(scheduling=3)
+        auto_send.main(["off"], self.dir)
+        self.assertEqual((auto_send.is_on(self.dir), auto_send.level("scheduling", self.dir)), (False, 2))
+        self.kinded("reply")
+        self.scan()
+        self.answer("reply", "go")
+        self.assertEqual([auto_send.level(k, self.dir) for k in ("reply", "scheduling")], [3, 2])
+        self.assertTrue(auto_send.is_on(self.dir))
+
+    def test_cancelling_an_auto_send_also_withdraws_the_grant(self):
+        self.kinded()
+        self.levels(scheduling=3)
+        self.scan()
+        card = next(e for e in self.events("carded") if e.get("auto_at"))["card"]
+        send_draft.tap(card, "no", "7", "-100", "55", gog=self.gog, conf=CONF, folder=self.dir)
+        self.assertEqual((auto_send.is_on(self.dir), auto_send.level("scheduling", self.dir)), (False, 2))
+
+    def test_a_kind_withdrawn_by_off_is_asked_again_but_a_declined_one_is_not(self):
+        self.kinded("reply")
+        self.kinded("scheduling")
+        self.scan()
+        self.answer("reply", "go")
+        self.answer("scheduling", "no")
+        auto_send.main(["off"], self.dir)
+        self.scan(now=NOON + 60)
+        self.scan(now=NOON + 120)
+        self.assertEqual(sorted(e["kind"] for e in self.asks()), ["reply", "reply", "scheduling"])
+
     def test_not_asked_when_the_level_is_already_three(self):
         self.kinded("reply")
         self.levels(reply=3)

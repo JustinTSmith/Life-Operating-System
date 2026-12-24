@@ -108,9 +108,12 @@ def missing(folder, ids):
 def ask(events, conf, folder, send):
     """Once for each kind that earns it: a card that turns auto-send on for that kind. Only his tap can.
     (The old single question is no longer asked; its answer could undo a kind he declined.)"""
-    asked = [e.get("kind") for e in events if e.get("draft") == send_draft.QUESTION]
+    latest = {e["kind"]: e["card"] for e in events if e["event"] == "carded" and e["draft"] == send_draft.QUESTION and e.get("kind")}
+    answer = {e["card"]: e.get("answer") for e in events if e["event"] == "answered"}
     for kind in auto_send.KINDS:
-        if kind not in auto_send.CEILING and kind not in asked and auto_send.level(kind, folder) < 3 and auto_send.earned(events, kind):
+        # Asked again only after a yes that was since withdrawn (level below 3); never after a no or while one is open.
+        again = kind not in latest or answer.get(latest[kind]) == "go"
+        if kind not in auto_send.CEILING and again and auto_send.level(kind, folder) < 3 and auto_send.earned(events, kind):
             question(conf, folder, send, "You've sent 50 %s drafts by tap and changed almost none. Turn on auto-send for them?" % kind, kind=kind)
 
 

@@ -279,7 +279,8 @@ def is_on(folder=FOLDER):
 
 
 def switch(on, folder=FOLDER, **levels):
-    """Set auto-send on or off (None keeps it), and any levels given; the other levels stay."""
+    """Set auto-send on or off (None keeps it), and any levels given; the other levels stay.
+    Off also takes every level 3 back to 2: each grant is withdrawn, so turning on again needs a new tap per kind."""
     f = folder / "auto.json"
     # Its own lock, not the ledger's: act() calls this, and a second flock on the same lock in one process would hang.
     with locked(folder, "auto.lock"):
@@ -287,6 +288,8 @@ def switch(on, folder=FOLDER, **levels):
         new = {"on": old.get("on") is True if on is None else on}
         if "levels" in old or levels:
             new["levels"] = dict(old["levels"] if isinstance(old.get("levels"), dict) else {}, **levels)
+            if on is False:
+                new["levels"] = {k: 2 if v == 3 else v for k, v in new["levels"].items()}
         tmp = folder / "auto.json.tmp"
         tmp.write_text(json.dumps(new))
         os.replace(tmp, f)  # readers never see half a file
@@ -347,7 +350,7 @@ def act(card, made, action, gog, folder, auto=False):
             import auto_send
             # A "no" is stored too, so an older "on" without levels can't auto-send the kind he declined.
             switch(True if action == "go" else None, folder, **{made["kind"]: 3 if action == "go" else min(auto_send.level(made["kind"], folder), 2)})
-            record("answered")
+            record("answered", answer=action)
             return {"status": "answered", "text": "Auto-send for %s drafts is %s." % (made["kind"], "on. Say “auto-send off” any time" if action == "go" else "still off")}
         if made["draft"] == QUESTION:
             switch(action == "go", folder)
