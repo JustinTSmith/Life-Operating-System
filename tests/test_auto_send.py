@@ -461,6 +461,14 @@ class Report(Leveled):
         self.assertEqual(r["kinds"]["guest"], {"level": 2, "shown": 0, "tapped": 0, "edit_rate": None, "median_minutes": None})
         self.assertEqual((r["undecided"], r["oldest"]), (3, "2027-01-12"))
 
+    def test_only_a_drafts_latest_card_can_be_waiting(self):
+        events = [dict(ts=NOON - 9 * DAY, event="carded", card="h1", draft="dh", kind="reply"), dict(ts=NOON - 9 * DAY + 900, event="held", card="h1"),
+                  dict(ts=NOON - DAY, event="carded", card="h2", draft="dh", kind="reply")]
+        r = auto_send.report(events, self.dir)
+        self.assertEqual((r["undecided"], r["oldest"]), (1, "2027-01-14"))
+        r = auto_send.report(events + [dict(ts=NOON, event="missing", card="h2")], self.dir)
+        self.assertEqual(r["undecided"], 0)
+
     def test_cards_whose_draft_went_missing_neither_wait_nor_count_time(self):
         with open(self.dir / "ledger.jsonl", "a") as f:
             for ts, ev, c in ((NOON - 20 * DAY, "carded", "m1"), (NOON - 19 * DAY, "missing", "m1"),
