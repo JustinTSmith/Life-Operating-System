@@ -169,6 +169,18 @@ class Send(Base):
             self.tap("x")
 
 
+    def test_a_card_from_before_kinds_is_classified_on_tap_and_waits_below_level_two(self):
+        ledger = self.dir / "ledger.jsonl"
+        ledger.write_text("".join(json.dumps({k: v for k, v in e.items() if k != "kind"}) + "\n" for e in self.events()))
+        self.assertNotIn("kind", self.events("carded")[0])
+        send_draft.switch(None, self.dir, first_contact=1)  # this fake Gmail can't read threads: unreadable is first_contact
+        before = len(self.events())
+        r = self.tap()
+        self.assertEqual((r["status"], self.gog.sent, len(self.events())), ("refused", [], before))
+        self.assertIn("first contact", r["text"])
+        send_draft.switch(None, self.dir, first_contact=2)
+        self.assertEqual(self.tap()["status"], "sent")
+
     def test_edit_that_slips_in_during_the_send_is_reported(self):
         self.gog.swap = draft(html="<p>Slipped</p>")
         r = self.tap()

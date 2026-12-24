@@ -359,8 +359,11 @@ def act(card, made, action, gog, folder, auto=False):
         if action == "no":
             return end("declined")
         import auto_send  # here, not at the top: auto_send imports this file
-        if made.get("kind") and auto_send.level(made["kind"], folder) < 2:  # not final: raising the level makes this button work again
-            return {"status": "refused", "text": "Not sent: %s emails are set below level 2, so they need Gmail for now." % made["kind"].replace("_", " ") + what}
+
+        def below(kind):  # not final: raising the level makes this button work again
+            return {"status": "refused", "text": "Not sent: %s emails are set below level 2, so they need Gmail for now." % kind.replace("_", " ") + what}
+        if made.get("kind") and auto_send.level(made["kind"], folder) < 2:
+            return below(made["kind"])
         try:
             d = read_draft(made["draft"], gog)
         except Gone:
@@ -370,6 +373,10 @@ def act(card, made, action, gog, folder, auto=False):
             return {"status": "retry", "text": "Not sent: I couldn't read the draft (%s). Tap Send to try again." % str(e)[:120]}
         if d["fp"] != made["fp"] or not (made.get("sendable") and d["whole"] and d["same"]):
             return end("edited")
+        if not made.get("kind"):  # a card from before kinds: classify what would go out now (unreadable is first_contact)
+            kind = auto_send.kind_of(d, {}, gog)
+            if auto_send.level(kind, folder) < 2:
+                return below(kind)
         record("sending")
         try:
             sent = gog("drafts", "send", made["draft"])["messageId"]
