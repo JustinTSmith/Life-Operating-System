@@ -94,11 +94,19 @@ def _to(*ms):  # empty headers left out: one makes getaddresses drop every addre
     return {a.lower() for m in ms for _, a in getaddresses([m[h] for h in ("To", "Cc", "Bcc") if m[h]]) if a}
 
 
+def guest(d):
+    """Addressed to an Airbnb guest, read from the draft alone (no thread lookup). Unreadable is no."""
+    try:
+        return any(AIRBNB.search(a) for a in _to(d))
+    except Exception:
+        return False
+
+
 def kind_of(d, conf, gog):
     """guest, first_contact, scheduling or reply: the first that fits. Anything unreadable or unclear is first_contact."""
     try:
         to = _to(d)
-        if any(AIRBNB.search(a) for a in to):
+        if guest(d):
             return "guest"
         wrote = set().union(*(_to(m) for m in _thread(d, gog) if "SENT" in m["labels"]))
         if not to or not to <= wrote:
