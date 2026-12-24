@@ -93,6 +93,11 @@ class Hours(Base):
         self.assertTrue(self.at(NOW + 6 * 3600 + 600).startswith("card "))  # 07:10
         self.assertEqual(len(self.posts), 1)
 
+    def test_a_waiting_draft_costs_no_thread_lookup(self):
+        seen = []
+        self.at(NOW, lambda *a: seen.append(a[0]) or self.gog(*a))
+        self.assertNotIn("thread", seen)
+
     def test_a_guest_draft_does_not_wait(self):
         self.assertTrue(self.at(NOW, FakeGog(d1=draft(to="Guest <abc@guest.airbnb.com>"))).startswith("card "))
 

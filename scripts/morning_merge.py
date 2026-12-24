@@ -121,10 +121,10 @@ def spaced(text):
 def quiet(d, now):
     """One line once QUIET mornings in a row have gone unanswered. An answer is an energy reading; today's isn't due yet."""
     days = [local_day(e["at"]) for e in d["events"] if e["type"] == "energy"]
-    missed = (now.astimezone(TZ).date() - datetime.strptime(max(days), "%Y-%m-%d").date()).days - 1 if days else None
-    if days and missed < QUIET:
-        return None
-    return "🤝 Morning check-ins unanswered for %s. One reply restarts them." % ("%d days" % missed if days else "over 60 days")
+    if not days:
+        return "🤝 No morning check-in answered in the last 60 days."
+    missed = (now.astimezone(TZ).date() - datetime.strptime(max(days), "%Y-%m-%d").date()).days - 1
+    return "🤝 Morning check-ins unanswered for %d days. One reply restarts them." % missed if missed >= QUIET else None
 
 
 def drafts_waiting(ledger):

@@ -164,11 +164,11 @@ def scan(dry, only, gog, conf, folder, logs, now, send):
             continue
         card = secrets.token_hex(8)
         chat = conf[desk]
+        hours = conf.get("hours")  # his decision blocks, as hours of the day in TZ; a guest can't wait for one
+        if hours and not only and datetime.fromtimestamp(now, TZ).hour not in hours and not auto_send.guest(d):
+            continue  # before kind_of: it reads the whole thread, and this draft is seen again every scan
         kind = auto_send.kind_of(d, conf, gog)
         if auto_send.level(kind, folder) == 0:
-            continue
-        hours = conf.get("hours")  # his decision blocks, as hours of the day in TZ; a guest can't wait for one
-        if hours and kind != "guest" and not only and datetime.fromtimestamp(now, TZ).hour not in hours:
             continue
         blocked = send_draft.unconfirmed(events, d["id"])
         held = any(last[e["card"]] == "held" for e in mine)

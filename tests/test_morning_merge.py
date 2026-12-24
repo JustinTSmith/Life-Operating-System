@@ -112,7 +112,7 @@ class Merge(unittest.TestCase):
         self.assertIn("for 3 days", m.quiet(dict(COACH, events=[dict(EVENTS[0], at="2026-12-19T15:00:00+00:00"), later]), NOW))
 
     def test_no_answer_in_the_window_is_said_as_such(self):
-        self.assertIn("for over 60 days", m.quiet(dict(COACH, events=[]), NOW))
+        self.assertEqual(m.quiet(dict(COACH, events=[]), NOW), "🤝 No morning check-in answered in the last 60 days.")
 
     def test_coach_never_answered(self):
         self.assertIn("No check-in answered in the last 60 days.", m.coach({"events": [], "one": "", "loops": []}, NOW))
