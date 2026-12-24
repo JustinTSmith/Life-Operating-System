@@ -280,17 +280,24 @@ def is_on(folder=FOLDER):
 
 def switch(on, folder=FOLDER, **levels):
     """Set auto-send on or off (None keeps it), and any levels given; the other levels stay."""
-    folder.mkdir(mode=0o700, exist_ok=True)
     f = folder / "auto.json"
+    # Its own lock, not the ledger's: act() calls this, and a second flock on the same lock in one process would hang.
+    with locked(folder, "auto.lock"):
+        old = _settings(f)
+        new = {"on": old.get("on") is True if on is None else on}
+        if "levels" in old or levels:
+            new["levels"] = dict(old["levels"] if isinstance(old.get("levels"), dict) else {}, **levels)
+        tmp = folder / "auto.json.tmp"
+        tmp.write_text(json.dumps(new))
+        os.replace(tmp, f)  # readers never see half a file
+
+
+def _settings(f):
     try:
         old = json.loads(f.read_text())
-        old = old if isinstance(old, dict) else {}
+        return old if isinstance(old, dict) else {}
     except (OSError, ValueError):
-        old = {}  # "off" must always work
-    new = {"on": old.get("on") is True if on is None else on}
-    if "levels" in old or levels:
-        new["levels"] = dict(old["levels"] if isinstance(old.get("levels"), dict) else {}, **levels)
-    f.write_text(json.dumps(new))
+        return {}  # "off" must always work
 
 
 def zone():

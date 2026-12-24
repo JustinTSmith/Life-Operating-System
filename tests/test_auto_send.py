@@ -1,6 +1,8 @@
 """Tests for scripts/auto_send.py (spec/SPEC-one-tap-send.md, earned auto-send). Run: python3 tests/test_auto_send.py"""
 import copy
+import fcntl
 import json
+import subprocess
 import sys
 import unittest
 import unittest.mock
@@ -355,6 +357,24 @@ class Levels(Leveled):
             auto_send.main(["level", "reply", "3"], self.dir)
         auto_send.main(["level", "reply", "2"], self.dir)
         self.assertEqual(auto_send.level("reply", self.dir), 2)
+    def test_an_off_landing_during_a_level_update_stays_off(self):
+        real, other = send_draft._settings, []
+
+        def read_then_interleave(f):
+            got = real(f)
+            if not other:  # another process says "off" between this update's read and its write
+                with open(self.dir / "auto.lock", "w") as lock, self.assertRaises(BlockingIOError):
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                other.append(subprocess.Popen([sys.executable, "-c", "import sys, pathlib; sys.path.insert(0, sys.argv[1]); import send_draft; "
+                                               "send_draft.switch(False, pathlib.Path(sys.argv[2]))", str(Path(send_draft.__file__).parent), str(self.dir)],
+                                              cwd=self.dir))
+            return got
+        with unittest.mock.patch.object(send_draft, "_settings", read_then_interleave):
+            auto_send.main(["level", "reply", "1"], self.dir)
+        self.assertEqual(other[0].wait(timeout=60), 0)
+        self.assertEqual((auto_send.is_on(self.dir), auto_send.level("reply", self.dir)), (False, 1))
+        self.assertEqual(sorted(p.name for p in self.dir.glob("auto*")), ["auto.json", "auto.lock"])
+
 
 class KindAsk(Leveled):
     def asks(self):
