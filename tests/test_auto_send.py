@@ -375,6 +375,38 @@ class Levels(Leveled):
         self.assertEqual((auto_send.is_on(self.dir), auto_send.level("reply", self.dir)), (False, 1))
         self.assertEqual(sorted(p.name for p in self.dir.glob("auto*")), ["auto.json", "auto.lock"])
 
+    def tap(self, card, action="go"):
+        return send_draft.tap(card, action, "7", "-100", "55", gog=self.gog, conf=CONF, folder=self.dir)
+
+    def test_a_send_button_waits_while_its_kind_is_below_two(self):
+        self.levels(scheduling=2)
+        self.scan()
+        card = self.events("carded")[-1]["card"]
+        self.assertEqual(self.labels(0), ["Send", "Not this one"])
+        before = len(self.events())
+        for n in ("1", "0"):
+            auto_send.main(["level", "scheduling", n], self.dir)
+            r = self.tap(card)
+            self.assertEqual(r["status"], "refused")
+            self.assertIn("level", r["text"])
+            self.assertEqual((self.gog.sent, len(self.events())), ([], before))
+        auto_send.main(["level", "scheduling", "2"], self.dir)
+        self.assertEqual(self.tap(card)["status"], "sent")
+
+    def test_raising_a_kind_back_to_two_posts_a_card_with_send(self):
+        self.levels(scheduling=1)
+        self.scan()
+        bare = self.events("carded")[-1]
+        self.assertTrue(bare["bare"])
+        self.scan(now=NOON + 60)
+        self.assertEqual(len(self.posts), 1)
+        auto_send.main(["level", "scheduling", "2"], self.dir)
+        self.scan(now=NOON + 120)
+        self.scan(now=NOON + 180)
+        self.assertEqual((len(self.posts), self.labels()), (2, ["Send", "Not this one"]))
+        self.assertEqual(send_draft.states(self.events())[bare["card"]], "edited")
+        self.assertNotIn("bare", self.events("carded")[-1])
+
 
 class KindAsk(Leveled):
     def asks(self):

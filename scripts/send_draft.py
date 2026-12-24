@@ -344,7 +344,7 @@ def act(card, made, action, gog, folder, auto=False):
             switch(False, folder)
             return end("declined", "Cancelled. It stays in Drafts, and auto-send is now off.")
         if made["draft"] == QUESTION and made.get("kind"):  # his tap is the only way a level goes up
-            import auto_send  # here, not at the top: auto_send imports this file
+            import auto_send
             # A "no" is stored too, so an older "on" without levels can't auto-send the kind he declined.
             switch(True if action == "go" else None, folder, **{made["kind"]: 3 if action == "go" else min(auto_send.level(made["kind"], folder), 2)})
             record("answered")
@@ -355,6 +355,9 @@ def act(card, made, action, gog, folder, auto=False):
             return {"status": "answered", "text": "Auto-send is %s." % ("on. Say “auto-send off” any time" if action == "go" else "off")}
         if action == "no":
             return end("declined")
+        import auto_send  # here, not at the top: auto_send imports this file
+        if made.get("kind") and auto_send.level(made["kind"], folder) < 2:  # not final: raising the level makes this button work again
+            return {"status": "refused", "text": "Not sent: %s emails are set below level 2, so they need Gmail for now." % made["kind"].replace("_", " ") + what}
         try:
             d = read_draft(made["draft"], gog)
         except Gone:

@@ -147,7 +147,8 @@ def scan(dry, only, gog, conf, folder, logs, now, send):
         mine = [e for e in events if e["event"] == "carded" and e["draft"] == d["id"]]
         desk = desk_of(d, logs, mine)
         shown = mine and mine[-1]["fp"] == d["fp"] and last[mine[-1]["card"]] not in ("edited", "held") \
-            and (last[mine[-1]["card"]] != "carded" or mine[-1]["chat"] == conf.get(desk))
+            and (last[mine[-1]["card"]] != "carded" or mine[-1]["chat"] == conf.get(desk)) \
+            and not (last[mine[-1]["card"]] == "carded" and mine[-1].get("bare") and auto_send.level(mine[-1]["kind"], folder) >= 2)
         if shown or not desk or d["at"] < start or (now - d["at"] < SETTLE and not only):
             continue
         card = secrets.token_hex(8)
@@ -158,7 +159,8 @@ def scan(dry, only, gog, conf, folder, logs, now, send):
         blocked = send_draft.unconfirmed(events, d["id"])
         held = any(last[e["card"]] == "held" for e in mine)
         auto_at = now + auto_send.WAIT if not blocked and not held and render(d, card)[2] and auto_send.eligible(d, events, logs, conf, gog, now, folder) else None
-        text, presentation, sendable = render(d, card, blocked, auto_at, kind if auto_send.level(kind, folder) == 1 else None)
+        bare = auto_send.level(kind, folder) == 1 and not blocked  # no Send button only because of the level
+        text, presentation, sendable = render(d, card, blocked, auto_at, kind if bare else None)
         if dry:
             out.append(text)
             continue
@@ -173,7 +175,7 @@ def scan(dry, only, gog, conf, folder, logs, now, send):
                 if last[e["card"]] == "carded":
                     send_draft.log(folder, "edited", e["card"])
             send_draft.log(folder, "carded", card, draft=d["id"], fp=d["fp"], chat=chat, desk=desk, msg=msg, sendable=sendable,
-                           to=d["To"], subject=d["Subject"], thread=d["thread"], kind=kind, **({"auto_at": auto_at} if auto_at else {}))
+                           to=d["To"], subject=d["Subject"], thread=d["thread"], kind=kind, **({"bare": True} if bare else {}), **({"auto_at": auto_at} if auto_at else {}))
         if not msg:
             unposted.append("card %s posted but Telegram gave no message id, so its button won't work" % card)
             continue
