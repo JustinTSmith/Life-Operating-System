@@ -411,5 +411,11 @@ class Report(Leveled):
         self.assertEqual(json.loads(auto_send.main(["report", "--json"], self.dir)), auto_send.report(send_draft.load(self.dir), self.dir))
 
 
+    def test_waiting_line(self):
+        self.assertEqual(auto_send.waiting(send_draft.load(self.dir)), "✍️ 3 drafts are waiting on you; the oldest was shown Tue 12 Jan.")
+        self.assertIsNone(auto_send.waiting([e for e in send_draft.load(self.dir) if e["card"] in ("c1", "c6", "q")]))
+        self.assertEqual(auto_send.waiting([e for e in send_draft.load(self.dir) if e["card"] == "c7"]), "✍️ 1 draft is waiting on you; the oldest was shown Tue 12 Jan.")
+
+
 if __name__ == "__main__":
     unittest.main()

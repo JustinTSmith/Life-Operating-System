@@ -1,4 +1,4 @@
-import sys, tempfile, unittest
+import json, sys, tempfile, unittest
 from datetime import datetime, timezone
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
@@ -145,6 +145,30 @@ class Merge(unittest.TestCase):
         sent = self.send_all(broken=("ea-brief",))
         self.assertEqual(sent[:2], ["the brief", ("cos-brief", True)])
         self.assertIn("ea-brief buttons failed", sent[2])
+
+    def ledger(self, *events):
+        self.p["send"] = self.p["life"].parent / "ledger.jsonl"
+        self.p["send"].write_text("".join(json.dumps(dict(e, card=e.get("card", "c1"), draft="d1")) + "\n" for e in events))
+        return m.build(self.p, NOW, lambda now: COACH)[0]
+
+    def test_drafts_waiting_line_tops_the_ea_section_only_when_one_is_undecided(self):
+        shown = {"ts": 1766318400, "event": "carded"}  # Sun 21 Dec 2025, 05:00 UTC-7
+        t = self.ledger(shown)
+        ea = t.index("EXECUTIVE ASSISTANT")
+        self.assertEqual(t[ea:].split("\n")[2], "✍️ 1 draft is waiting on you; the oldest was shown Sun 21 Dec.")
+        self.assertLess(t.index("✍️"), t.index("1 - Pick a pool"))
+        self.assertNotIn("✍️", self.ledger(shown, {"ts": 1766318500, "event": "sent"}))
+        self.assertNotIn("✍️", self.ledger())
+
+    def test_a_damaged_ledger_is_said_and_keeps_the_brief(self):
+        self.ledger()
+        self.p["send"].write_text("{broken\n")
+        t = m.build(self.p, NOW, lambda now: COACH)[0]
+        self.assertIn("⚠️ Couldn't read the drafts ledger.", t)
+        self.assertIn("1 - Pick a pool", t)
+
+    def test_paths_include_the_send_ledger(self):
+        self.assertEqual(m.paths(NOW)["send"].name, "ledger.jsonl")
 
 
 if __name__ == "__main__":
