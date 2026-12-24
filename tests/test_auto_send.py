@@ -184,6 +184,13 @@ class Window(Auto):
         self.scan(now=NOON + 1000)
         self.assertEqual((len(self.gog.sent), auto_send.is_on(self.dir)), (1, False))
 
+    def test_a_held_card_whose_draft_is_gone_stops_waiting(self):
+        self.scan()
+        del self.gog.drafts["d1"]
+        self.scan(now=NOON + 700)
+        self.assertIn("held", [e["event"] for e in send_draft.load(self.dir)])
+        self.assertIsNone(auto_send.waiting(send_draft.load(self.dir)))
+
     def test_the_cancel_card_makes_a_sound(self):
         loud = []
         draft_cards.run(gog=self.gog, conf=CONF, folder=self.dir, logs=self.logs, now=NOON,
@@ -281,6 +288,27 @@ class Levels(Leveled):
         self.assertFalse(self.is_auto())
         self.assertTrue(auto_send.earned(send_draft.load(self.dir), "reply"))
         self.assertFalse(auto_send.earned(send_draft.load(self.dir), "scheduling"))
+
+    def test_a_grant_withdrawn_between_the_check_and_the_send_stops_the_send(self):
+        for withdraw in (lambda: auto_send.main(["off"], self.dir), lambda: auto_send.main(["level", "scheduling", "2"], self.dir)):
+            with self.subTest():
+                self.setUp()
+                self.kinded()
+                self.levels(scheduling=3)
+                self.scan()
+                real = auto_send.eligible
+                with unittest.mock.patch.object(auto_send, "eligible", lambda *a, **k: (real(*a, **k), withdraw())[0]):
+                    self.scan(now=NOON + 700)
+                self.assertEqual(self.gog.sent, [])
+                self.assertIn("held", [e["event"] for e in send_draft.load(self.dir)])
+
+    def test_the_kind_on_the_card_is_the_kind_the_rules_use(self):
+        self.kinded()
+        self.levels(scheduling=3)
+        kinds = iter(["first_contact"])  # the first read of the thread failed; a second one would not
+        with unittest.mock.patch.object(auto_send, "kind_of", lambda *a: next(kinds, "scheduling")):
+            self.assertFalse(self.is_auto())
+            self.assertEqual(self.events("carded")[-1]["kind"], "first_contact")
 
     def test_cards_from_before_kinds_do_not_earn_a_kind(self):
         self.levels(scheduling=3)
@@ -432,9 +460,10 @@ class KindAsk(Leveled):
         self.assertTrue(auto_send.is_on(self.dir))
 
     def test_his_tap_also_turns_auto_send_on(self):
-        auto_send.switch(False, self.dir)
+        with unittest.mock.patch.object(send_draft.time, "time", lambda: NOON):
+            auto_send.switch(False, self.dir)
         self.kinded("reply")
-        self.scan()
+        self.scan(now=NOON + 8 * 86400)  # the week after an off has no question
         send_draft.tap(self.asks()[0]["card"], "go", "7", "-100", "55", gog=self.gog, conf=CONF, folder=self.dir)
         self.assertTrue(auto_send.is_on(self.dir))
 
@@ -471,10 +500,11 @@ class KindAsk(Leveled):
 
     def test_off_withdraws_every_grant_so_a_later_yes_turns_on_only_that_kind(self):
         self.levels(scheduling=3)
-        auto_send.main(["off"], self.dir)
+        with unittest.mock.patch.object(send_draft.time, "time", lambda: NOON):
+            auto_send.main(["off"], self.dir)
         self.assertEqual((auto_send.is_on(self.dir), auto_send.level("scheduling", self.dir)), (False, 2))
         self.kinded("reply")
-        self.scan()
+        self.scan(now=NOON + 8 * 86400)  # the week after an off has no question
         self.answer("reply", "go")
         self.assertEqual([auto_send.level(k, self.dir) for k in ("reply", "scheduling")], [3, 2])
         self.assertTrue(auto_send.is_on(self.dir))
@@ -512,6 +542,15 @@ class KindAsk(Leveled):
         self.assertEqual(len(self.asks()), 1)
         self.scan(now=NOON + 7 * 86400 + 60)
         self.assertEqual(len(self.asks()), 2)
+
+    def test_a_kind_earned_for_the_first_time_also_waits_a_week_after_off(self):
+        self.kinded("reply")
+        with unittest.mock.patch.object(send_draft.time, "time", lambda: NOON):
+            auto_send.main(["off"], self.dir)
+        self.scan(now=NOON + 60)
+        self.assertEqual(self.asks(), [])
+        self.scan(now=NOON + 7 * 86400 + 60)
+        self.assertEqual([e["kind"] for e in self.asks()], ["reply"])
 
     def test_not_asked_when_the_level_is_already_three(self):
         self.kinded("reply")

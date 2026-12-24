@@ -387,6 +387,8 @@ def act(card, made, action, gog, folder, auto=False):
             kind = auto_send.kind_of(d, {}, gog)
             if auto_send.level(kind, folder) < 2:
                 return below(kind)
+        if auto and not auto_send.granted(made.get("kind"), folder):  # withdrawn during the wait or since the last check
+            return end("held")
         record("sending")
         try:
             sent = gog("drafts", "send", made["draft"])["messageId"]

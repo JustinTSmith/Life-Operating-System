@@ -69,12 +69,18 @@ def today(events, now):
     return len({e["card"] for e in events if e.get("auto") and day(e["ts"]) == day(now)})
 
 
-def eligible(d, events, logs, conf, gog, now, folder):
-    """Every rule, checked by code. Anything unclear or unreadable is a no."""
+def granted(kind, folder=send_draft.FOLDER):
+    """The switch and the level that let this kind go without a tap. send_draft.act asks again just before it sends."""
+    return is_on(folder) and (kind not in CEILING if _levels(folder) is None else level(kind, folder) == 3)
+
+
+def eligible(d, events, logs, conf, gog, now, folder, kind=None):
+    """Every rule, checked by code. Anything unclear or unreadable is a no. `kind` is the one on the card, so the
+    card and the rules never disagree; without it the draft is classified here."""
     try:
-        kind = kind_of(d, conf, gog)
-        gate = (kind not in CEILING and earned(events)) if _levels(folder) is None else (level(kind, folder) == 3 and earned(events, kind))
-        return is_on(folder) and gate and in_hours(now) and today(events, now) < PER_DAY and _safe(d, logs, conf, gog)
+        kind = kind or kind_of(d, conf, gog)
+        return granted(kind, folder) and earned(events, None if _levels(folder) is None else kind) \
+            and in_hours(now) and today(events, now) < PER_DAY and _safe(d, logs, conf, gog)
     except Exception:
         return False
 

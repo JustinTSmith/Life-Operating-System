@@ -86,7 +86,7 @@ def send_due(gog, conf, folder, logs, now, send):
             d = send_draft.read_draft(e["draft"], gog)
         except Exception:
             d = None
-        if d and now - e["auto_at"] <= auto_send.WAIT and d["fp"] == e["fp"] and e["chat"] == conf.get(e["desk"]) and auto_send.eligible(d, send_draft.load(folder), logs, conf, gog, now, folder):
+        if d and now - e["auto_at"] <= auto_send.WAIT and d["fp"] == e["fp"] and e["chat"] == conf.get(e["desk"]) and auto_send.eligible(d, send_draft.load(folder), logs, conf, gog, now, folder, e.get("kind")):
             send(e["chat"], send_draft.act(e["card"], e, "go", gog, folder, auto=True)["text"], {"blocks": []})
         else:
             with send_draft.locked(folder):
@@ -101,7 +101,7 @@ def missing(folder, ids):
         events = send_draft.load(folder)
         last, mark = send_draft.states(events), send_draft.marks(events)
         for e in events:
-            if e["event"] == "carded" and e["draft"] != send_draft.QUESTION and last[e["card"]] == "carded":
+            if e["event"] == "carded" and e["draft"] != send_draft.QUESTION and last[e["card"]] in ("carded", "held"):  # a held card still waits on him
                 now = "found" if e["draft"] in ids else "missing"
                 if now != mark.get(e["card"], "found"):
                     send_draft.log(folder, now, e["card"])
@@ -117,8 +117,9 @@ def ask(events, conf, folder, send, now):
     answer = {e["card"]: e.get("answer") for e in events if e["event"] == "answered"}
     off_at = send_draft._settings(folder / "auto.json").get("off_at") or 0
     for kind in auto_send.KINDS:
-        # Asked again only after a yes that was since withdrawn (level below 3), a week on; never after a no or while one is open.
-        again = kind not in latest or (answer.get(latest[kind]) == "go" and now - off_at >= AGAIN)
+        # Asked again only after a yes that was since withdrawn (level below 3); never after a no or while one is open.
+        # No question at all in the week after he turned auto-send off.
+        again = (kind not in latest or answer.get(latest[kind]) == "go") and now - off_at >= AGAIN
         if kind not in auto_send.CEILING and again and auto_send.level(kind, folder) < 3 and auto_send.earned(events, kind):
             question(conf, folder, send, "You've sent 50 %s drafts by tap and changed almost none. Turn on auto-send for them?" % kind, kind=kind)
 
@@ -167,7 +168,7 @@ def scan(dry, only, gog, conf, folder, logs, now, send):
             continue
         blocked = send_draft.unconfirmed(events, d["id"])
         held = any(last[e["card"]] == "held" for e in mine)
-        auto_at = now + auto_send.WAIT if not blocked and not held and render(d, card)[2] and auto_send.eligible(d, events, logs, conf, gog, now, folder) else None
+        auto_at = now + auto_send.WAIT if not blocked and not held and render(d, card)[2] and auto_send.eligible(d, events, logs, conf, gog, now, folder, kind) else None
         bare = auto_send.level(kind, folder) == 1 and not blocked  # no Send button only because of the level
         text, presentation, sendable = render(d, card, blocked, auto_at, kind if bare else None)
         if dry:
