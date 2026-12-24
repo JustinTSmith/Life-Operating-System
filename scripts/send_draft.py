@@ -30,7 +30,7 @@ QUESTION = "auto-send"  # the "draft" of the one card that asks whether to turn 
 SHOWN = ("From", "To", "Cc", "Bcc", "Reply-To", "Subject")
 FINAL = {"sent": "Already sent.", "declined": "You said not this one, so it stays in Drafts.",
          "edited": "The draft changed after this card. Use the newer card.", "answered": "Already answered.",
-         "held": "This one waits for your tap. Use the newer card.", "gone": "This draft is no longer in Gmail.",
+         "held": "This one waits for your tap. Use the newer card.", "superseded": "A newer card replaced this one. Use the newer card.", "gone": "This draft is no longer in Gmail.",
          "sending": "This send never confirmed. Check Sent in Gmail before sending it again.",
          "unknown": "This send never confirmed. Check Sent in Gmail before sending it again."}
 
@@ -246,8 +246,13 @@ def load(folder=FOLDER):
 
 
 def states(events):
-    """card -> its last event; a failed read doesn't use up the card."""
-    return {e["card"]: e["event"] for e in events if e["event"] != "failed"}
+    """card -> its last event; a failed read doesn't use up the card, and a draft missing from the list (or found again) doesn't either."""
+    return {e["card"]: e["event"] for e in events if e["event"] not in ("failed", "missing", "found")}
+
+
+def marks(events):
+    """card -> "missing" or "found", whichever came last."""
+    return {e["card"]: e["event"] for e in events if e["event"] in ("missing", "found")}
 
 
 def unconfirmed(events, draft_id):
@@ -278,9 +283,34 @@ def is_on(folder=FOLDER):
     return f.exists() and json.loads(f.read_text()).get("on") is True
 
 
-def switch(on, folder=FOLDER):
-    folder.mkdir(mode=0o700, exist_ok=True)
-    (folder / "auto.json").write_text(json.dumps({"on": on}))
+def switch(on, folder=FOLDER, **levels):
+    """Set auto-send on or off (None keeps it), and any levels given; the other levels stay.
+    Off also takes every level 3 back to 2: each grant is withdrawn, so turning on again needs a new tap per kind."""
+    f = folder / "auto.json"
+    # Its own lock, not the ledger's: act() calls this, and a second flock on the same lock in one process would hang.
+    with locked(folder, "auto.lock"):
+        old = _settings(f)
+        new = {"on": old.get("on") is True if on is None else on}
+        if "levels" in old or levels:
+            new["levels"] = dict(old["levels"] if isinstance(old.get("levels"), dict) else {}, **levels)
+            if on is False:
+                new["levels"] = {k: 2 if v == 3 else v for k, v in new["levels"].items()}
+        was = old["levels"] if isinstance(old.get("levels"), dict) else {}
+        lowered = on is False or any(was.get(k) == 3 and v != 3 for k, v in new.get("levels", {}).items())
+        off_at = int(time.time()) if lowered else old.get("off_at")
+        if off_at:
+            new["off_at"] = off_at  # draft_cards.ask waits a week from here before asking again
+        tmp = folder / "auto.json.tmp"
+        tmp.write_text(json.dumps(new))
+        os.replace(tmp, f)  # readers never see half a file
+
+
+def _settings(f):
+    try:
+        old = json.loads(f.read_text())
+        return old if isinstance(old, dict) else {}
+    except (OSError, ValueError):
+        return {}  # "off" must always work
 
 
 def zone():
@@ -326,12 +356,24 @@ def act(card, made, action, gog, folder, auto=False):
         if action == "no" and made.get("auto_at"):
             switch(False, folder)
             return end("declined", "Cancelled. It stays in Drafts, and auto-send is now off.")
+        if made["draft"] == QUESTION and made.get("kind"):  # his tap is the only way a level goes up
+            import auto_send
+            # A "no" is stored too, so an older "on" without levels can't auto-send the kind he declined.
+            switch(True if action == "go" else None, folder, **{made["kind"]: 3 if action == "go" else min(auto_send.level(made["kind"], folder), 2)})
+            record("answered", answer=action)
+            return {"status": "answered", "text": "Auto-send for %s drafts is %s." % (made["kind"], "on. Say “auto-send off” any time" if action == "go" else "still off")}
         if made["draft"] == QUESTION:
             switch(action == "go", folder)
             record("answered")
             return {"status": "answered", "text": "Auto-send is %s." % ("on. Say “auto-send off” any time" if action == "go" else "off")}
         if action == "no":
             return end("declined")
+        import auto_send  # here, not at the top: auto_send imports this file
+
+        def below(kind):  # not final: raising the level makes this button work again
+            return {"status": "refused", "text": "Not sent: %s emails are set below level 2, so they need Gmail for now." % kind.replace("_", " ") + what}
+        if made.get("kind") and auto_send.level(made["kind"], folder) < 2:
+            return below(made["kind"])
         try:
             d = read_draft(made["draft"], gog)
         except Gone:
@@ -341,6 +383,12 @@ def act(card, made, action, gog, folder, auto=False):
             return {"status": "retry", "text": "Not sent: I couldn't read the draft (%s). Tap Send to try again." % str(e)[:120]}
         if d["fp"] != made["fp"] or not (made.get("sendable") and d["whole"] and d["same"]):
             return end("edited")
+        # A card from before kinds: classify what would go out now (unreadable is first_contact).
+        kind = made.get("kind") or auto_send.kind_of(d, {}, gog)
+        if auto_send.level(kind, folder) < 2:
+            return below(kind)
+        if auto and not auto_send.granted(kind, folder):  # withdrawn during the wait or since the last check
+            return end("held")
         record("sending")
         try:
             sent = gog("drafts", "send", made["draft"])["messageId"]

@@ -17,6 +17,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import auto_send  # noqa: E402
 from daily_log_bridge import fetch, local_day, row_for  # noqa: E402
 from desk_buttons import DESKS, HOME, chat_for, run as buttons, send_message  # noqa: E402
 from desk_mcp import TZ  # noqa: E402
@@ -35,6 +36,7 @@ def paths(now):
     day = today.strftime("%Y-%m-%d")
     last_run = (today - timedelta(days=3 if today.weekday() == 0 else 1)).strftime("%Y-%m-%d")  # weeknights only
     return {"overnight": DESKS["cos"]["folder"] / ("cos-overnight-%s.md" % last_run), "life": HOME / ".gbrain/briefing-run.log",
+            "send": auto_send.send_draft.FOLDER / "ledger.jsonl",
             **{a: DESKS[a]["folder"] / ("%s-brief-%s.md" % (a, day)) for a in ("ea", "cos")}}
 
 
@@ -115,6 +117,13 @@ def spaced(text):
     return re.sub(r"\n{3,}", "\n\n", "\n".join(out)).strip()
 
 
+def drafts_waiting(ledger):
+    try:
+        return auto_send.waiting([json.loads(ln) for ln in (ledger or "").split("\n") if ln])  # not splitlines: \u2028 sits inside lines
+    except (ValueError, KeyError, TypeError):
+        return "⚠️ Couldn't read the drafts ledger."
+
+
 def build(files, now, coach_data=coach_data):
     day, parts, missing = now.astimezone(TZ).strftime("%Y-%m-%d"), [], []
     text = {k: f.read_text() if f.exists() else None for k, f in files.items()}
@@ -134,6 +143,8 @@ def build(files, now, coach_data=coach_data):
         if not body:
             missing.append(k)
             body = "⚠️ No update: this morning's run didn't finish."
+        if k == "ea":
+            body = "\n\n".join(filter(None, [drafts_waiting(text.get("send")), body]))
         parts.append("**━━ %s ━━**\n\n%s" % (head, spaced(body)))
     title = "**☀️ Morning brief — %s**" % now.astimezone(TZ).strftime("%a %-d %b")
     return ("\n\n%s\n\n" % GAP).join([title] + parts), missing

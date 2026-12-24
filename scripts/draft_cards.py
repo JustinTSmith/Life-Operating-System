@@ -35,7 +35,7 @@ def desk_of(d, logs, mine=()):
     return mine[-1]["desk"] if mine else "ea" if LABEL in d["labels"] else None
 
 
-def render(d, card, blocked=False, auto_at=None):
+def render(d, card, blocked=False, auto_at=None, bare=None):
     """(text, presentation, sendable). The email sits in a code block, so nothing in it is formatted away."""
     rows = ["%s: %s" % (h, d[h]) for h in send_draft.SHOWN[1:] if d[h]]
     rows += ["Attached: %s (%d KB)" % (name, -(-size // 1024)) for name, size, _ in d["files"]]
@@ -43,6 +43,7 @@ def render(d, card, blocked=False, auto_at=None):
     fence = "`" * max(3, 1 + max(map(len, re.findall(r"`+", body)), default=0))
     linkedin = [u for u in d["urls"] if "linkedin" in u.lower() and "justintsmith" in u.lower() and u != LINKEDIN]
     why = ("an earlier send of it never confirmed. Check Sent first" if blocked else
+           "%s emails are set to show without one" % bare.replace("_", " ") if bare else
            "it has no recipient" if not (d["To"] or d["Cc"] or d["Bcc"]) else
            "it is too long to show in full" if len(html.escape(body).encode("utf-16-le")) // 2 > LIMIT else
            "its plain-text version says something different" if not d["same"] else
@@ -85,7 +86,7 @@ def send_due(gog, conf, folder, logs, now, send):
             d = send_draft.read_draft(e["draft"], gog)
         except Exception:
             d = None
-        if d and now - e["auto_at"] <= auto_send.WAIT and d["fp"] == e["fp"] and e["chat"] == conf.get(e["desk"]) and auto_send.eligible(d, send_draft.load(folder), logs, conf, gog, now, folder):
+        if d and now - e["auto_at"] <= auto_send.WAIT and d["fp"] == e["fp"] and e["chat"] == conf.get(e["desk"]) and auto_send.eligible(d, send_draft.load(folder), logs, conf, gog, now, folder, e.get("kind")):
             send(e["chat"], send_draft.act(e["card"], e, "go", gog, folder, auto=True)["text"], {"blocks": []})
         else:
             with send_draft.locked(folder):
@@ -93,16 +94,42 @@ def send_due(gog, conf, folder, logs, now, send):
                     send_draft.log(folder, "held", e["card"])
 
 
-def ask(events, conf, folder, send):
-    """Once, when it has been earned: a card that turns auto-send on. Only his tap can."""
-    if not auto_send.earned(events) or (folder / "auto.json").exists() or any(e.get("draft") == send_draft.QUESTION for e in events):
-        return
+def missing(folder, ids):
+    """Mark each waiting card whose draft left the list "missing", so it stops counting as waiting on him, and "found"
+    when the draft is listed again. Each mark is logged once per change. A tap works as before either way."""
+    with send_draft.locked(folder):
+        events = send_draft.load(folder)
+        last, mark = send_draft.states(events), send_draft.marks(events)
+        for e in events:
+            if e["event"] == "carded" and e["draft"] != send_draft.QUESTION and last[e["card"]] in ("carded", "held"):  # a held card still waits on him
+                now = "found" if e["draft"] in ids else "missing"
+                if now != mark.get(e["card"], "found"):
+                    send_draft.log(folder, now, e["card"])
+
+
+AGAIN = 7 * 86400  # after he turns auto-send off, no new question for a week
+
+
+def ask(events, conf, folder, send, now):
+    """Once for each kind that earns it: a card that turns auto-send on for that kind. Only his tap can.
+    (The old single question is no longer asked; its answer could undo a kind he declined.)"""
+    latest = {e["kind"]: e["card"] for e in events if e["event"] == "carded" and e["draft"] == send_draft.QUESTION and e.get("kind")}
+    answer = {e["card"]: e.get("answer") for e in events if e["event"] == "answered"}
+    off_at = send_draft._settings(folder / "auto.json").get("off_at") or 0
+    for kind in auto_send.KINDS:
+        # Asked again only after a yes that was since withdrawn (level below 3); never after a no or while one is open.
+        # No question at all in the week after he turned auto-send off.
+        again = (kind not in latest or answer.get(latest[kind]) == "go") and now - off_at >= AGAIN
+        if kind not in auto_send.CEILING and again and auto_send.level(kind, folder) < 3 and auto_send.earned(events, kind):
+            question(conf, folder, send, "You've sent 50 %s drafts by tap and changed almost none. Turn on auto-send for them?" % kind, kind=kind)
+
+
+def question(conf, folder, send, text, **kind):
     card = secrets.token_hex(8)
-    msg = send(conf["ea"], "You've sent 50 drafts by tap and changed almost none. Turn on auto-send for scheduling and follow-up replies? "
-               "Each one shows a card with Cancel for 10 minutes first. At most 5 a day, 08:00 to 20:00, never about money or legal matters.",
+    msg = send(conf["ea"], text + " Each one shows a card with Cancel for 10 minutes first. At most 5 a day, 08:00 to 20:00, never about money or legal matters.",
                {"blocks": [{"type": "buttons", "buttons": [{"label": "Turn on", "value": "send:go." + card}, {"label": "Keep it off", "value": "send:no." + card}]}]})
     with send_draft.locked(folder):
-        send_draft.log(folder, "carded", card, draft=send_draft.QUESTION, fp="", chat=conf["ea"], desk="ea", msg=msg, sendable=False, to="", subject="", thread="")
+        send_draft.log(folder, "carded", card, draft=send_draft.QUESTION, fp="", chat=conf["ea"], desk="ea", msg=msg, sendable=False, to="", subject="", thread="", **kind)
 
 
 def scan(dry, only, gog, conf, folder, logs, now, send):
@@ -114,7 +141,10 @@ def scan(dry, only, gog, conf, folder, logs, now, send):
     events = send_draft.load(folder)
     last = send_draft.states(events)
     out, broken, unposted = [], [], []
-    for item in gog("drafts", "list", "--all").get("drafts") or []:
+    items = gog("drafts", "list", "--all").get("drafts") or []
+    if not dry and not only:
+        missing(folder, {i["id"] for i in items})
+    for item in items:
         if only and item["id"] != only:
             continue
         try:
@@ -126,16 +156,21 @@ def scan(dry, only, gog, conf, folder, logs, now, send):
             continue
         mine = [e for e in events if e["event"] == "carded" and e["draft"] == d["id"]]
         desk = desk_of(d, logs, mine)
-        shown = mine and mine[-1]["fp"] == d["fp"] and last[mine[-1]["card"]] not in ("edited", "held") \
-            and (last[mine[-1]["card"]] != "carded" or mine[-1]["chat"] == conf.get(desk))
+        shown = mine and mine[-1]["fp"] == d["fp"] and last[mine[-1]["card"]] not in ("edited", "held", "superseded") \
+            and (last[mine[-1]["card"]] != "carded" or mine[-1]["chat"] == conf.get(desk)) \
+            and not (last[mine[-1]["card"]] == "carded" and mine[-1].get("bare") and auto_send.level(mine[-1]["kind"], folder) >= 2)
         if shown or not desk or d["at"] < start or (now - d["at"] < SETTLE and not only):
             continue
         card = secrets.token_hex(8)
         chat = conf[desk]
+        kind = auto_send.kind_of(d, conf, gog)
+        if auto_send.level(kind, folder) == 0:
+            continue
         blocked = send_draft.unconfirmed(events, d["id"])
         held = any(last[e["card"]] == "held" for e in mine)
-        auto_at = now + auto_send.WAIT if not blocked and not held and render(d, card)[2] and auto_send.eligible(d, events, logs, conf, gog, now, folder) else None
-        text, presentation, sendable = render(d, card, blocked, auto_at)
+        auto_at = now + auto_send.WAIT if not blocked and not held and render(d, card)[2] and auto_send.eligible(d, events, logs, conf, gog, now, folder, kind) else None
+        bare = auto_send.level(kind, folder) == 1 and not blocked  # no Send button only because of the level
+        text, presentation, sendable = render(d, card, blocked, auto_at, kind if bare else None)
         if dry:
             out.append(text)
             continue
@@ -147,16 +182,16 @@ def scan(dry, only, gog, conf, folder, logs, now, send):
         with send_draft.locked(folder):
             last = send_draft.states(send_draft.load(folder))  # a tap may have landed while the card was posting
             for e in mine:
-                if last[e["card"]] == "carded":
-                    send_draft.log(folder, "edited", e["card"])
+                if last[e["card"]] == "carded":  # a bare card re-posted for its raised level is no edit
+                    send_draft.log(folder, "superseded" if e.get("bare") and e["fp"] == d["fp"] else "edited", e["card"])
             send_draft.log(folder, "carded", card, draft=d["id"], fp=d["fp"], chat=chat, desk=desk, msg=msg, sendable=sendable,
-                           to=d["To"], subject=d["Subject"], thread=d["thread"], **({"auto_at": auto_at} if auto_at else {}))
+                           to=d["To"], subject=d["Subject"], thread=d["thread"], kind=kind, **({"bare": True} if bare else {}), **({"auto_at": auto_at} if auto_at else {}))
         if not msg:
             unposted.append("card %s posted but Telegram gave no message id, so its button won't work" % card)
             continue
         out.append("card %s" % card)
     if not dry and not only:
-        ask(send_draft.load(folder), conf, folder, send)
+        ask(send_draft.load(folder), conf, folder, send, now)
     if broken:
         out.append("could not read %d: %s" % (len(broken), "; ".join(broken)))
     if unposted:
