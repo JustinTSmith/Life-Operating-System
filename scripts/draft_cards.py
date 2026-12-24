@@ -107,14 +107,18 @@ def missing(folder, ids):
                     send_draft.log(folder, now, e["card"])
 
 
-def ask(events, conf, folder, send):
+AGAIN = 7 * 86400  # after he turns auto-send off, no new question for a week
+
+
+def ask(events, conf, folder, send, now):
     """Once for each kind that earns it: a card that turns auto-send on for that kind. Only his tap can.
     (The old single question is no longer asked; its answer could undo a kind he declined.)"""
     latest = {e["kind"]: e["card"] for e in events if e["event"] == "carded" and e["draft"] == send_draft.QUESTION and e.get("kind")}
     answer = {e["card"]: e.get("answer") for e in events if e["event"] == "answered"}
+    off_at = send_draft._settings(folder / "auto.json").get("off_at") or 0
     for kind in auto_send.KINDS:
-        # Asked again only after a yes that was since withdrawn (level below 3); never after a no or while one is open.
-        again = kind not in latest or answer.get(latest[kind]) == "go"
+        # Asked again only after a yes that was since withdrawn (level below 3), a week on; never after a no or while one is open.
+        again = kind not in latest or (answer.get(latest[kind]) == "go" and now - off_at >= AGAIN)
         if kind not in auto_send.CEILING and again and auto_send.level(kind, folder) < 3 and auto_send.earned(events, kind):
             question(conf, folder, send, "You've sent 50 %s drafts by tap and changed almost none. Turn on auto-send for them?" % kind, kind=kind)
 
@@ -186,7 +190,7 @@ def scan(dry, only, gog, conf, folder, logs, now, send):
             continue
         out.append("card %s" % card)
     if not dry and not only:
-        ask(send_draft.load(folder), conf, folder, send)
+        ask(send_draft.load(folder), conf, folder, send, now)
     if broken:
         out.append("could not read %d: %s" % (len(broken), "; ".join(broken)))
     if unposted:

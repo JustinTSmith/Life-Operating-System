@@ -493,10 +493,25 @@ class KindAsk(Leveled):
         self.scan()
         self.answer("reply", "go")
         self.answer("scheduling", "no")
-        auto_send.main(["off"], self.dir)
+        with unittest.mock.patch.object(send_draft.time, "time", lambda: NOON):
+            auto_send.main(["off"], self.dir)
         self.scan(now=NOON + 60)
-        self.scan(now=NOON + 120)
+        self.scan(now=NOON + 7 * 86400 - 60)
+        self.assertEqual(sorted(e["kind"] for e in self.asks()), ["reply", "scheduling"])  # not in the week after he said off
+        self.scan(now=NOON + 7 * 86400 + 60)
+        self.scan(now=NOON + 7 * 86400 + 120)
         self.assertEqual(sorted(e["kind"] for e in self.asks()), ["reply", "reply", "scheduling"])
+
+    def test_a_kind_lowered_from_three_by_command_also_waits_a_week(self):
+        self.kinded("reply")
+        self.scan()
+        self.answer("reply", "go")
+        with unittest.mock.patch.object(send_draft.time, "time", lambda: NOON):
+            auto_send.main(["level", "reply", "2"], self.dir)
+        self.scan(now=NOON + 60)
+        self.assertEqual(len(self.asks()), 1)
+        self.scan(now=NOON + 7 * 86400 + 60)
+        self.assertEqual(len(self.asks()), 2)
 
     def test_not_asked_when_the_level_is_already_three(self):
         self.kinded("reply")

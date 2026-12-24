@@ -295,6 +295,11 @@ def switch(on, folder=FOLDER, **levels):
             new["levels"] = dict(old["levels"] if isinstance(old.get("levels"), dict) else {}, **levels)
             if on is False:
                 new["levels"] = {k: 2 if v == 3 else v for k, v in new["levels"].items()}
+        was = old["levels"] if isinstance(old.get("levels"), dict) else {}
+        lowered = on is False or any(was.get(k) == 3 and v != 3 for k, v in new.get("levels", {}).items())
+        off_at = int(time.time()) if lowered else old.get("off_at")
+        if off_at:
+            new["off_at"] = off_at  # draft_cards.ask waits a week from here before asking again
         tmp = folder / "auto.json.tmp"
         tmp.write_text(json.dumps(new))
         os.replace(tmp, f)  # readers never see half a file
