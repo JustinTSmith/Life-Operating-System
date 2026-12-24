@@ -104,10 +104,10 @@ class DailyPage(unittest.TestCase):
 
     def setUp(self):
         self.saved = {k: getattr(health, k) for k in
-                      ("sql", "subprocess", "funnel_checks", "backup_checks", "archive_checks")}
+                      ("sql", "subprocess", "funnel_checks", "backup_checks", "archive_checks", "trips_checks")}
         git = type("R", (), {"stdout": "abc 0"})()
         health.subprocess = type("S", (), {"run": staticmethod(lambda *a, **k: git)})
-        for k in ("funnel_checks", "backup_checks", "archive_checks"):
+        for k in ("funnel_checks", "backup_checks", "archive_checks", "trips_checks"):
             setattr(health, k, lambda *a, **k: {})
 
     def tearDown(self):
@@ -126,6 +126,26 @@ class DailyPage(unittest.TestCase):
 
     def test_before_11_is_silent(self):
         self.assertNotIn("daily-missing", self.problems(page_exists=False, when="2026-12-07 10:59"))
+
+
+class TripChecks(unittest.TestCase):
+    """A stalled import must alert, and so must the check itself failing."""
+
+    def script(self, body):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        f = Path(d.name, "t.py")
+        f.write_text(body)
+        return health.trips_checks(f)
+
+    def test_problems_are_passed_through(self):
+        self.assertEqual(self.script('print(\'{"trips-missing": "1 flight"}\')'), {"trips-missing": "1 flight"})
+
+    def test_healthy_is_empty(self):
+        self.assertEqual(self.script('print("{}")'), {})
+
+    def test_broken_check_is_a_problem(self):
+        self.assertIn("boom", self.script('raise SystemExit("boom")')["trips-check-error"])
 
 
 if __name__ == "__main__":
