@@ -132,6 +132,7 @@ def scan(dry, only, gog, conf, folder, logs, now, send):
             continue
         card = secrets.token_hex(8)
         chat = conf[desk]
+        kind = auto_send.kind_of(d, conf, gog)
         blocked = send_draft.unconfirmed(events, d["id"])
         held = any(last[e["card"]] == "held" for e in mine)
         auto_at = now + auto_send.WAIT if not blocked and not held and render(d, card)[2] and auto_send.eligible(d, events, logs, conf, gog, now, folder) else None
@@ -150,7 +151,7 @@ def scan(dry, only, gog, conf, folder, logs, now, send):
                 if last[e["card"]] == "carded":
                     send_draft.log(folder, "edited", e["card"])
             send_draft.log(folder, "carded", card, draft=d["id"], fp=d["fp"], chat=chat, desk=desk, msg=msg, sendable=sendable,
-                           to=d["To"], subject=d["Subject"], thread=d["thread"], **({"auto_at": auto_at} if auto_at else {}))
+                           to=d["To"], subject=d["Subject"], thread=d["thread"], kind=kind, **({"auto_at": auto_at} if auto_at else {}))
         if not msg:
             unposted.append("card %s posted but Telegram gave no message id, so its button won't work" % card)
             continue

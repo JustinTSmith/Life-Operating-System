@@ -16,6 +16,9 @@ import send_draft  # noqa: E402
 from send_draft import QUESTION, is_on, switch  # noqa: E402
 
 WAIT, PER_DAY, HOURS, NEEDED = 600, 5, range(8, 20), 50
+AIRBNB = re.compile(r"[@.]airbnb\.")
+WHEN = re.compile(r"\b((mon|tues|wednes|thurs|fri|satur|sun)day|tomorrow|noon|\d{1,2}:\d\d|\d{1,2}\s*[ap]\.?m\b)", re.I)
+CALENDAR = re.compile(r"calendly\.com|calendar\.google\.|//cal\.com/|/calendar/", re.I)
 TAG = re.compile(r"\[(scheduling|follow-up)\]")
 # Unsure counts as yes: any currency sign or amount, or a word that could be about money or law.
 TOUCHY = re.compile(r"[$€£¥]|\d\s*(k|m|usd|cad|eur|gbp|dollars?|percent)\b|%|\b(invoic|refund|reimburs|contract|nda\b|agreement|lawyer|attorney|legal|law\b|"
@@ -50,17 +53,39 @@ def eligible(d, events, logs, conf, gog, now, folder):
         return False
 
 
+def _thread(d, gog):
+    got = gog("thread", "get", d["thread"])
+    return [send_draft.parse(m) for m in (got.get("thread") or got)["messages"] if "DRAFT" not in m.get("labelIds", [])]
+
+
+def _to(*ms):  # empty headers left out: one makes getaddresses drop every address on newer Pythons
+    return {a.lower() for m in ms for _, a in getaddresses([m[h] for h in ("To", "Cc", "Bcc") if m[h]]) if a}
+
+
+def kind_of(d, conf, gog):
+    """guest, first_contact, scheduling or reply: the first that fits. Anything unreadable or unclear is first_contact."""
+    try:
+        to = _to(d)
+        if any(AIRBNB.search(a) for a in to):
+            return "guest"
+        wrote = set().union(*(_to(m) for m in _thread(d, gog) if "SENT" in m["labels"]))
+        if not to or not to <= wrote:
+            return "first_contact"
+        return "scheduling" if WHEN.search(d["text"]) or any(CALENDAR.search(u) for u in d["urls"]) else "reply"
+    except Exception:
+        return "first_contact"
+
+
 def _safe(d, logs, conf, gog):
     to = [a.lower() for _, a in getaddresses([d["To"]])]
     if len(to) != 1 or not to[0] or d["Cc"] or d["Bcc"] or d["Reply-To"] or d["files"] or not (d["whole"] and d["same"]):
         return False
-    if to[0] in {a.lower() for a in conf["manual"]} or re.search(r"[@.]airbnb\.", to[0]):
+    if to[0] in {a.lower() for a in conf["manual"]} or AIRBNB.search(to[0]):
         return False
     ids = r"(?<![\w-])(%s|%s)(?![\w-])" % (re.escape(d["id"]), re.escape(d["message_id"]))
     if not any(re.search(ids, ln) and TAG.search(ln) for f in logs.values() if f.exists() for ln in f.read_text().split("\n")):
         return False
-    got = gog("thread", "get", d["thread"])
-    thread = [send_draft.parse(m) for m in (got.get("thread") or got)["messages"] if "DRAFT" not in m.get("labelIds", [])]
+    thread = _thread(d, gog)
     wrote = any("SENT" in m["labels"] and to[0] in [a.lower() for _, a in getaddresses([m["To"]])] for m in thread)
     last = max(thread, key=lambda m: m["at"])
     return wrote and not TOUCHY.search("\n".join([d["Subject"], d["text"], last["Subject"], last["text"]]))

@@ -219,5 +219,40 @@ class Ask(Auto):
         self.assertEqual(len(self.posts), 1)
 
 
+class Kinds(Auto):
+    def kind(self, **mail):
+        if mail:
+            self.gog.drafts["d1"] = self.mail(**mail)
+        return auto_send.kind_of(send_draft.read_draft("d1", self.gog), CONF, self.gog)
+
+    def test_a_time_or_calendar_link_in_a_reply_is_scheduling(self):
+        self.assertEqual(self.kind(), "scheduling")
+        self.assertEqual(self.kind(html="<p>Pick one: <a href='https://calendly.com/x'>here</a></p>"), "scheduling")
+        self.assertEqual(self.kind(html="<p>Thanks, that helps.</p>"), "reply")
+
+    def test_no_earlier_send_to_the_recipient_is_first_contact(self):
+        for first in (sent_mail(to="sam@x.test"), sent_mail(labels=("INBOX",)), sent_mail(labels=("SENT", "DRAFT"))):
+            with self.subTest(first["labelIds"]):
+                self.gog.thread[0] = first
+                self.assertEqual(self.kind(), "first_contact")
+        self.setUp()
+        self.assertEqual(self.kind(Cc="new@x.test"), "first_contact")
+
+    def test_airbnb_anywhere_is_guest_first(self):
+        self.assertEqual(self.kind(Cc="Guest <abc@guest.airbnb.com>"), "guest")
+        self.gog.thread[0] = sent_mail(to="x@airbnb.com")
+        self.assertEqual(self.kind(to="x@airbnb.com"), "guest")
+
+    def test_unreadable_or_no_recipient_is_first_contact(self):
+        self.gog.thread = [{"broken": 1}]
+        self.assertEqual(self.kind(), "first_contact")
+        self.setUp()
+        self.assertEqual(self.kind(to=""), "first_contact")
+
+    def test_the_card_records_its_kind(self):
+        self.scan()
+        self.assertEqual(self.events("carded")[-1]["kind"], "scheduling")
+
+
 if __name__ == "__main__":
     unittest.main()
