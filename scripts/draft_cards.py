@@ -18,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import auto_send  # noqa: E402
 import send_draft  # noqa: E402
 from desk_buttons import DESKS, send_message  # noqa: E402
+from desk_mcp import TZ  # noqa: E402
 
 LABEL = "Label_259"  # EA/Drafted
 SETTLE = 120  # seconds without a change, so a draft still being written gets no card
@@ -165,6 +166,9 @@ def scan(dry, only, gog, conf, folder, logs, now, send):
         chat = conf[desk]
         kind = auto_send.kind_of(d, conf, gog)
         if auto_send.level(kind, folder) == 0:
+            continue
+        hours = conf.get("hours")  # his decision blocks, as hours of the day in TZ; a guest can't wait for one
+        if hours and kind != "guest" and not only and datetime.fromtimestamp(now, TZ).hour not in hours:
             continue
         blocked = send_draft.unconfirmed(events, d["id"])
         held = any(last[e["card"]] == "held" for e in mine)

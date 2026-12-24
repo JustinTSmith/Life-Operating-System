@@ -81,6 +81,27 @@ class Base(unittest.TestCase):
         return [e for e in send_draft.load(self.dir) if kind in (None, e["event"])]
 
 
+class Hours(Base):
+    """Cards wait for the hours in conf["hours"] (his decision blocks); with none set they post at once, as before."""
+    def at(self, now, gog=None):  # NOW is 01:00 at UTC-7
+        return draft_cards.run(gog=gog or self.gog, conf=dict(CONF, hours=[7, 16]), folder=self.dir, logs=self.logs, now=now,
+                               send=lambda *a, **k: self.posts.append(a) or "55")
+
+    def test_a_draft_outside_the_hours_waits_and_posts_in_the_next_one(self):
+        self.assertEqual(self.at(NOW), "no new drafts")
+        self.assertEqual((self.posts, self.events("carded")), ([], []))
+        self.assertTrue(self.at(NOW + 6 * 3600 + 600).startswith("card "))  # 07:10
+        self.assertEqual(len(self.posts), 1)
+
+    def test_a_guest_draft_does_not_wait(self):
+        self.assertTrue(self.at(NOW, FakeGog(d1=draft(to="Guest <abc@guest.airbnb.com>"))).startswith("card "))
+
+    def test_asking_for_one_draft_by_id_does_not_wait(self):
+        out = draft_cards.run(only="d1", gog=self.gog, conf=dict(CONF, hours=[7, 16]), folder=self.dir, logs=self.logs, now=NOW,
+                              send=lambda *a, **k: self.posts.append(a) or "55")
+        self.assertTrue(out.startswith("card "))
+
+
 class Send(Base):
     def setUp(self):
         super().setUp()

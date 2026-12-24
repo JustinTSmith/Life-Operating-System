@@ -23,6 +23,7 @@ from desk_buttons import DESKS, HOME, chat_for, run as buttons, send_message  # 
 from desk_mcp import TZ  # noqa: E402
 
 WAIT = 20 * 60
+QUIET = 3  # missed mornings before the brief says so and agents hold new builds
 LIFE_BLOCKS = ("THE ONE THING", "TRAINING", "SYSTEM")
 HEADS = (("life", "⚡ LIFEOS"), ("overnight", "🌙 OVERNIGHT"), ("ea", "📬 EXECUTIVE ASSISTANT"),
          ("cos", "🧭 CHIEF OF STAFF"), ("coach", "🤝 ACCOUNTABILITY COACH"))
@@ -117,6 +118,16 @@ def spaced(text):
     return re.sub(r"\n{3,}", "\n\n", "\n".join(out)).strip()
 
 
+def quiet(d, now):
+    """One line once QUIET mornings in a row have gone unanswered. An answer is an energy reading; today's isn't due yet."""
+    days = [local_day(e["at"]) for e in d["events"] if e["type"] == "energy"]
+    missed = (now.astimezone(TZ).date() - datetime.strptime(max(days), "%Y-%m-%d").date()).days - 1 if days else None
+    if days and missed < QUIET:
+        return None
+    return ("🤝 Coach check-ins unanswered for %s, so agents are on repairs only. One answered check-in lifts it."
+            % ("%d days" % missed if days else "over 60 days"))
+
+
 def drafts_waiting(ledger):
     try:
         return auto_send.waiting([json.loads(ln) for ln in (ledger or "").split("\n") if ln])  # not splitlines: \u2028 sits inside lines
@@ -128,12 +139,13 @@ def build(files, now, coach_data=coach_data):
     day, parts, missing = now.astimezone(TZ).strftime("%Y-%m-%d"), [], []
     text = {k: f.read_text() if f.exists() else None for k, f in files.items()}
     cos = desk(text["cos"] or "")
+    try:
+        records = coach_data(now)
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError):
+        records = None
     for k, head in HEADS:
         if k == "coach":
-            try:
-                body = coach(coach_data(now), now)
-            except (OSError, subprocess.SubprocessError, ValueError, KeyError):
-                body = "⚠️ Couldn't read the coach's records."
+            body = coach(records, now) if records else "⚠️ Couldn't read the coach's records."
         elif k == "overnight":
             body = overnight(cos, text[k])
         elif k == "cos":
@@ -147,6 +159,7 @@ def build(files, now, coach_data=coach_data):
             body = "\n\n".join(filter(None, [drafts_waiting(text.get("send")), body]))
         parts.append("**━━ %s ━━**\n\n%s" % (head, spaced(body)))
     title = "**☀️ Morning brief — %s**" % now.astimezone(TZ).strftime("%a %-d %b")
+    title = "\n".join(filter(None, [title, records and quiet(records, now)]))
     return ("\n\n%s\n\n" % GAP).join([title] + parts), missing
 
 
