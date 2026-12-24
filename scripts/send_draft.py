@@ -246,8 +246,8 @@ def load(folder=FOLDER):
 
 
 def states(events):
-    """card -> its last event; a failed read doesn't use up the card."""
-    return {e["card"]: e["event"] for e in events if e["event"] != "failed"}
+    """card -> its last event; a failed read doesn't use up the card, and a draft missing from the list doesn't either."""
+    return {e["card"]: e["event"] for e in events if e["event"] not in ("failed", "missing")}
 
 
 def unconfirmed(events, draft_id):

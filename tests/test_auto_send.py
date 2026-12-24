@@ -421,6 +421,16 @@ class Report(Leveled):
         self.assertEqual(r["kinds"]["guest"], {"level": 2, "shown": 0, "tapped": 0, "edit_rate": None, "median_minutes": None})
         self.assertEqual((r["undecided"], r["oldest"]), (3, "2027-01-12"))
 
+    def test_cards_whose_draft_went_missing_neither_wait_nor_count_time(self):
+        with open(self.dir / "ledger.jsonl", "a") as f:
+            for ts, ev, c in ((NOON - 20 * DAY, "carded", "m1"), (NOON - 19 * DAY, "missing", "m1"),
+                              (NOON - 20 * DAY, "carded", "m2"), (NOON - 19 * DAY, "missing", "m2"), (NOON, "sent", "m2")):
+                f.write(json.dumps(dict(ts=ts, event=ev, card=c, draft=c, kind="reply")) + "\n")
+        events = send_draft.load(self.dir)
+        r = auto_send.report(events, self.dir)
+        self.assertEqual((r["undecided"], r["oldest"], r["kinds"]["reply"]["median_minutes"]), (3, "2027-01-12", 15.0))
+        self.assertIn("3 drafts are waiting", auto_send.waiting(events))
+
     def test_command_prints_text_or_json(self):
         text = auto_send.main(["report"], self.dir)
         self.assertIn("reply: level 1, 5 shown, 2 sent by tap, 25% edited, median 15 min to decide", text)

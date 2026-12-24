@@ -118,13 +118,15 @@ def _safe(d, logs, conf, gog):
 
 
 def _decisions(events):
-    """Draft cards (question cards left out), and when each was first sent, declined, edited or gone."""
+    """Draft cards (question cards left out), and when each was first sent, declined, edited or gone.
+    A card whose draft went missing from Gmail's list neither waits nor counts time."""
     cards = {e["card"]: e for e in events if e["event"] == "carded" and e["draft"] != QUESTION}
+    gone = {e["card"] for e in events if e["event"] == "missing"}
     first = {}
     for e in events:
-        if e["event"] in ("sent", "declined", "edited", "gone") and e["card"] in cards:
+        if e["event"] in ("sent", "declined", "edited", "gone") and e["card"] in cards and e["card"] not in gone:
             first.setdefault(e["card"], e["ts"])
-    return cards, first, sorted(e["ts"] for c, e in cards.items() if c not in first)
+    return cards, first, sorted(e["ts"] for c, e in cards.items() if c not in first and c not in gone)
 
 
 def report(events, folder=send_draft.FOLDER):

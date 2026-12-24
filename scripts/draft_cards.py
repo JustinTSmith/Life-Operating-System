@@ -94,6 +94,17 @@ def send_due(gog, conf, folder, logs, now, send):
                     send_draft.log(folder, "held", e["card"])
 
 
+def missing(folder, ids):
+    """Mark, once, each waiting card whose draft is no longer listed, so it stops counting as waiting on him. A tap still works as before."""
+    with send_draft.locked(folder):
+        events = send_draft.load(folder)
+        last, marked = send_draft.states(events), {e["card"] for e in events if e["event"] == "missing"}
+        for e in events:
+            if e["event"] == "carded" and e["draft"] != send_draft.QUESTION and e["draft"] not in ids \
+                    and last[e["card"]] == "carded" and e["card"] not in marked:
+                send_draft.log(folder, "missing", e["card"])
+
+
 def ask(events, conf, folder, send):
     """Once, when it has been earned: a card that turns auto-send on. Then once for each kind that earns it. Only his tap can."""
     asked = [e.get("kind") for e in events if e.get("draft") == send_draft.QUESTION]
@@ -121,7 +132,10 @@ def scan(dry, only, gog, conf, folder, logs, now, send):
     events = send_draft.load(folder)
     last = send_draft.states(events)
     out, broken, unposted = [], [], []
-    for item in gog("drafts", "list", "--all").get("drafts") or []:
+    items = gog("drafts", "list", "--all").get("drafts") or []
+    if not dry and not only:
+        missing(folder, {i["id"] for i in items})
+    for item in items:
         if only and item["id"] != only:
             continue
         try:

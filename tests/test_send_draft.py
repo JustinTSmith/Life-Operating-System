@@ -609,5 +609,57 @@ class Cards(Base):
         self.assertTrue((self.dir / "since").exists())
 
 
+class Missing(Base):
+    def setUp(self):
+        super().setUp()
+        self.cards()
+        self.card = self.events("carded")[0]["card"]
+        send_draft.log(self.dir, "carded", "q", draft=send_draft.QUESTION, fp="", chat="-100", desk="ea", msg="9", sendable=False)
+        self.kept = self.gog.drafts.pop("d1")
+
+    def test_a_card_whose_draft_left_the_list_is_marked_once(self):
+        self.cards()
+        self.cards()
+        self.assertEqual([e["card"] for e in self.events("missing")], [self.card])
+
+    def test_not_marked_on_dry_or_single_draft_runs(self):
+        self.cards(dry=True)
+        self.cards(only="d1")
+        self.assertEqual(self.events("missing"), [])
+
+    def test_not_marked_when_the_list_call_fails(self):
+        real = self.gog
+
+        def broken(*a):
+            if a[:2] == ("drafts", "list"):
+                raise RuntimeError("network")
+            return real(*a)
+        self.gog = broken
+        with self.assertRaises(RuntimeError):
+            self.cards()
+        self.assertEqual(self.events("missing"), [])
+
+    def test_a_tap_after_missing_behaves_as_before(self):
+        self.cards()
+        self.assertEqual(send_draft.states(self.events())[self.card], "carded")
+        self.assertEqual(self.tap(self.card)["status"], "gone")
+        self.setUp()
+        self.cards()
+        self.gog.drafts["d1"] = self.kept  # the list was wrong
+        self.assertEqual(self.tap(self.card)["status"], "sent")
+
+    def test_a_decided_card_is_not_marked(self):
+        self.gog.drafts["d1"] = self.kept
+        self.assertEqual(self.tap(self.card)["status"], "sent")  # Gmail drops a sent draft from the list
+        self.cards()
+        self.assertEqual(self.events("missing"), [])
+
+    def test_a_reappearing_draft_gets_no_second_card(self):
+        self.cards()
+        self.gog.drafts["d1"] = self.kept
+        self.cards()
+        self.assertEqual(len([e for e in self.events("carded") if e["draft"] == "d1"]), 1)
+
+
 if __name__ == "__main__":
     unittest.main()
