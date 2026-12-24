@@ -377,5 +377,39 @@ class KindAsk(Leveled):
         self.assertEqual(self.asks(), [])
 
 
+DAY = 86400
+LEDGER = [  # (ts, event, card, more)
+    (NOON, "carded", "c1", {"draft": "d1", "kind": "reply"}), (NOON + 600, "sent", "c1", {}),
+    (NOON, "carded", "c2", {"draft": "d2", "kind": "reply"}), (NOON + 1200, "edited", "c2", {}),
+    (NOON + 1200, "carded", "c3", {"draft": "d2", "kind": "reply"}), (NOON + 4800, "declined", "c3", {}), (NOON + 4900, "sent", "c3", {}),  # only the first decision counts
+    (NOON + 100, "carded", "c4", {"draft": "d4", "kind": "reply"}), (NOON + 200, "failed", "c4", {}),
+    (NOON, "carded", "c8", {"draft": "d8", "kind": "reply"}), (NOON + 600, "sent", "c8", {"auto": True}),
+    (NOON - 2 * DAY, "carded", "c5", {"draft": "d5", "kind": "scheduling"}), (NOON - DAY, "held", "c5", {}),
+    (NOON - 5 * DAY, "carded", "c6", {"draft": "d6"}), (NOON - 5 * DAY + 60, "sent", "c6", {}),
+    (NOON - 3 * DAY, "carded", "c7", {"draft": "d7"}),
+    (NOON - 9 * DAY, "carded", "q", {"draft": auto_send.QUESTION, "kind": "reply"}),
+]
+
+
+class Report(Leveled):
+    def setUp(self):
+        super().setUp()
+        (self.dir / "ledger.jsonl").write_text("".join(json.dumps(dict(ts=ts, event=ev, card=c, **more)) + "\n" for ts, ev, c, more in LEDGER))
+        self.levels(reply=1)
+
+    def test_figures_per_kind_from_a_hand_built_ledger(self):
+        r = auto_send.report(send_draft.load(self.dir), self.dir)
+        self.assertEqual(r["kinds"]["reply"], {"level": 1, "shown": 5, "tapped": 2, "edit_rate": 0.25, "median_minutes": 15.0})
+        self.assertEqual(r["kinds"]["scheduling"], {"level": 2, "shown": 1, "tapped": 0, "edit_rate": 0.0, "median_minutes": None})
+        self.assertEqual(r["kinds"]["guest"], {"level": 2, "shown": 0, "tapped": 0, "edit_rate": None, "median_minutes": None})
+        self.assertEqual((r["undecided"], r["oldest"]), (3, "2027-01-12"))
+
+    def test_command_prints_text_or_json(self):
+        text = auto_send.main(["report"], self.dir)
+        self.assertIn("reply: level 1, 5 shown, 2 sent by tap, 25% edited, median 15 min to decide", text)
+        self.assertIn("3 cards undecided; the oldest was shown Tue 12 Jan.", text)
+        self.assertEqual(json.loads(auto_send.main(["report", "--json"], self.dir)), auto_send.report(send_draft.load(self.dir), self.dir))
+
+
 if __name__ == "__main__":
     unittest.main()

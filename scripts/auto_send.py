@@ -4,6 +4,7 @@
     python3 scripts/auto_send.py          # is it on, and has it been earned?
     python3 scripts/auto_send.py off      # always works; there is no "on" here, only his tap
     python3 scripts/auto_send.py level <guest|first_contact|scheduling|reply> <0-2>   # lowers only
+    python3 scripts/auto_send.py report [--json]   # per kind: level, cards, sends by tap, edit rate, time to decision
 
 Levels (spec/SPEC-autonomy-levels.md): 0 no card, 1 card without Send, 2 card with Send (a missing kind),
 3 auto-send while "on". Only his tap on a question card raises one.
@@ -11,6 +12,7 @@ Levels (spec/SPEC-autonomy-levels.md): 0 no card, 1 card without Send, 2 card wi
 """
 import json
 import re
+import statistics
 import sys
 from datetime import datetime
 from email.utils import getaddresses
@@ -115,6 +117,44 @@ def _safe(d, logs, conf, gog):
     return wrote and not TOUCHY.search("\n".join([d["Subject"], d["text"], last["Subject"], last["text"]]))
 
 
+def report(events, folder=send_draft.FOLDER):
+    """Time to decision: a card's first sent, declined, edited or gone, minus when it was shown. Question cards are left out."""
+    cards = {e["card"]: e for e in events if e["event"] == "carded" and e["draft"] != QUESTION}
+    first = {}
+    for e in events:
+        if e["event"] in ("sent", "declined", "edited", "gone") and e["card"] in cards:
+            first.setdefault(e["card"], e["ts"])
+    kinds = {}
+    for k in KINDS:
+        mine = [c for c, e in cards.items() if e.get("kind") == k]  # cards from before kinds existed have none
+        shown = {cards[c]["draft"] for c in mine}
+        edited = {cards[e["card"]]["draft"] for e in events if e["event"] == "edited" and e["card"] in mine}
+        waits = [first[c] - cards[c]["ts"] for c in mine if c in first]
+        kinds[k] = {"level": level(k, folder), "shown": len(mine),
+                    "tapped": sum(e["event"] == "sent" and not e.get("auto") and e["card"] in mine for e in events),
+                    "edit_rate": round(len(edited) / len(shown), 3) if shown else None,
+                    "median_minutes": round(statistics.median(waits) / 60, 1) if waits else None}
+    waiting = sorted(e["ts"] for c, e in cards.items() if c not in first)
+    return {"kinds": kinds, "undecided": len(waiting), "oldest": str(_day(waiting[0]).date()) if waiting else None}
+
+
+def _day(ts):
+    return datetime.fromtimestamp(ts, send_draft.zone())
+
+
+def _shown(iso):
+    d = datetime.strptime(iso, "%Y-%m-%d")
+    return "%s %d %s" % (d.strftime("%a"), d.day, d.strftime("%b"))
+
+
+def _text(r):
+    out = ["%s: level %d, %d shown, %d sent by tap, %s edited, %s" % (
+        k, v["level"], v["shown"], v["tapped"], "-" if v["edit_rate"] is None else "%g%%" % (100 * v["edit_rate"]),
+        "no decisions yet" if v["median_minutes"] is None else "median %g min to decide" % v["median_minutes"]) for k, v in r["kinds"].items()]
+    out.append("%d cards undecided; the oldest was shown %s." % (r["undecided"], _shown(r["oldest"])) if r["undecided"] else "No cards undecided.")
+    return "\n".join(out)
+
+
 def main(args, folder=send_draft.FOLDER):
     if args == ["off"]:
         switch(False, folder)
@@ -122,6 +162,9 @@ def main(args, folder=send_draft.FOLDER):
         if int(args[2]) > level(args[1], folder):
             raise SystemExit("%s is at level %d. Only a tap on a question card raises a level." % (args[1], level(args[1], folder)))
         switch(None, folder, **{args[1]: int(args[2])})
+    elif args[:1] == ["report"] and args[1:] in ([], ["--json"]):
+        r = report(send_draft.load(folder), folder)
+        return json.dumps(r, indent=1) if args[1:] else _text(r)
     elif args:
         raise SystemExit(__doc__)
     return "auto-send is %s; %s" % ("on" if is_on(folder) else "off", "earned" if earned(send_draft.load(folder)) else "not earned yet")
