@@ -201,16 +201,17 @@ class Window(Auto):
 
 
 class Ask(Auto):
-    def test_asks_once_and_only_a_tap_turns_it_on(self):
+    def test_the_old_single_question_is_no_longer_asked(self):
         (self.dir / "auto.json").unlink()
         self.scan()
-        self.scan()
-        asks = [p for p in self.posts if "auto-send" in p[1].lower()]
-        self.assertEqual(len(asks), 1)
-        card = next(e["card"] for e in self.events("carded") if e["draft"] == auto_send.QUESTION)
+        self.assertEqual([p for p in self.posts if "auto-send" in p[1].lower()], [])
+
+    def test_a_single_question_card_already_in_the_ledger_still_works_on_his_tap_only(self):
+        (self.dir / "auto.json").unlink()
+        send_draft.log(self.dir, "carded", "q1", draft=auto_send.QUESTION, fp="", chat="-100", desk="ea", msg="55", sendable=False, to="", subject="", thread="")
+        self.assertEqual(send_draft.tap("q1", "go", "8", "-100", "55", gog=self.gog, conf=CONF, folder=self.dir)["status"], "refused")
         self.assertFalse(auto_send.is_on(self.dir))
-        self.assertEqual(send_draft.tap(card, "go", "8", "-100", "55", gog=self.gog, conf=CONF, folder=self.dir)["status"], "refused")
-        send_draft.tap(card, "go", "7", "-100", "55", gog=self.gog, conf=CONF, folder=self.dir)
+        send_draft.tap("q1", "go", "7", "-100", "55", gog=self.gog, conf=CONF, folder=self.dir)
         self.assertTrue(auto_send.is_on(self.dir))
 
     def test_not_asked_before_it_is_earned(self):
@@ -386,6 +387,25 @@ class KindAsk(Leveled):
         self.assertEqual((auto_send.level("reply", self.dir), auto_send.is_on(self.dir)), (2, True))
         self.scan(now=NOON + 60)
         self.assertEqual(len(self.asks()), 1)
+
+    def test_declining_a_kind_holds_even_after_turning_on_an_old_single_question(self):
+        (self.dir / "auto.json").unlink()
+        self.kinded("reply")
+        send_draft.log(self.dir, "carded", "q1", draft=auto_send.QUESTION, fp="", chat="-100", desk="ea", msg="55", sendable=False, to="", subject="", thread="")
+        self.scan()
+        self.assertEqual([e.get("kind") for e in self.asks()], [None, "reply"])
+        send_draft.tap("q1", "go", "7", "-100", "55", gog=self.gog, conf=CONF, folder=self.dir)
+        send_draft.tap(self.asks()[1]["card"], "no", "7", "-100", "55", gog=self.gog, conf=CONF, folder=self.dir)
+        self.assertEqual((auto_send.is_on(self.dir), auto_send.level("reply", self.dir)), (True, 2))
+        self.assertIn("levels", json.loads((self.dir / "auto.json").read_text()))
+        self.assertFalse(self.is_auto(html="<p>Thanks, that helps.</p>"))
+
+    def test_keep_it_off_never_raises_a_lower_level(self):
+        self.kinded("reply")
+        self.scan()
+        auto_send.main(["level", "reply", "1"], self.dir)
+        send_draft.tap(self.asks()[0]["card"], "no", "7", "-100", "55", gog=self.gog, conf=CONF, folder=self.dir)
+        self.assertEqual(auto_send.level("reply", self.dir), 1)
 
     def test_not_asked_when_the_level_is_already_three(self):
         self.kinded("reply")

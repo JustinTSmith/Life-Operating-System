@@ -106,10 +106,9 @@ def missing(folder, ids):
 
 
 def ask(events, conf, folder, send):
-    """Once, when it has been earned: a card that turns auto-send on. Then once for each kind that earns it. Only his tap can."""
+    """Once for each kind that earns it: a card that turns auto-send on for that kind. Only his tap can.
+    (The old single question is no longer asked; its answer could undo a kind he declined.)"""
     asked = [e.get("kind") for e in events if e.get("draft") == send_draft.QUESTION]
-    if auto_send.earned(events) and not (folder / "auto.json").exists() and not asked:
-        question(conf, folder, send, "You've sent 50 drafts by tap and changed almost none. Turn on auto-send for scheduling and follow-up replies?")
     for kind in auto_send.KINDS:
         if kind not in auto_send.CEILING and kind not in asked and auto_send.level(kind, folder) < 3 and auto_send.earned(events, kind):
             question(conf, folder, send, "You've sent 50 %s drafts by tap and changed almost none. Turn on auto-send for them?" % kind, kind=kind)
