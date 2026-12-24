@@ -1,5 +1,6 @@
 """Tests for scripts/auto_send.py (spec/SPEC-one-tap-send.md, earned auto-send). Run: python3 tests/test_auto_send.py"""
 import copy
+import json
 import sys
 import unittest
 import unittest.mock
@@ -252,6 +253,87 @@ class Kinds(Auto):
     def test_the_card_records_its_kind(self):
         self.scan()
         self.assertEqual(self.events("carded")[-1]["kind"], "scheduling")
+
+
+class Levels(Auto):
+    def kinded(self, kind="scheduling", n=50):
+        for i in range(n):
+            send_draft.log(self.dir, "carded", "%s%d" % (kind, i), draft="%s%d" % (kind, i), fp="f", chat="-100", desk="ea", msg="1",
+                           sendable=True, to="a", subject="b", thread="t", kind=kind)
+            send_draft.log(self.dir, "sent", "%s%d" % (kind, i))
+
+    def levels(self, on=True, **lv):
+        (self.dir / "auto.json").write_text(json.dumps({"on": on, "levels": lv}))
+
+    def test_level_three_auto_sends_that_kind_once_it_is_earned_for_that_kind(self):
+        self.kinded()
+        self.levels(scheduling=3)
+        self.assertTrue(self.is_auto())
+
+    def test_the_gate_counts_only_that_kinds_cards(self):
+        self.kinded("reply")
+        self.levels(scheduling=3)
+        self.assertFalse(self.is_auto())
+        self.assertTrue(auto_send.earned(send_draft.load(self.dir), "reply"))
+        self.assertFalse(auto_send.earned(send_draft.load(self.dir), "scheduling"))
+
+    def test_edits_count_per_kind(self):
+        self.kinded()
+        self.kinded("reply", 1)
+        send_draft.log(self.dir, "edited", "reply0")
+        self.assertTrue(auto_send.earned(send_draft.load(self.dir), "scheduling"))
+        send_draft.log(self.dir, "edited", "scheduling0")
+        self.assertFalse(auto_send.earned(send_draft.load(self.dir), "scheduling"))
+
+    def test_a_missing_kind_is_level_two(self):
+        self.kinded()
+        self.levels(reply=3)
+        self.assertEqual(auto_send.level("scheduling", self.dir), 2)
+        self.assertFalse(self.is_auto())
+        self.assertEqual(self.labels(), ["Send", "Not this one"])
+
+    def test_on_is_still_the_master_switch(self):
+        self.kinded()
+        self.levels(on=False, scheduling=3)
+        self.assertFalse(self.is_auto())
+
+    def test_guest_and_first_contact_are_never_above_two(self):
+        self.levels(guest=3, first_contact=3)
+        self.assertEqual([auto_send.level(k, self.dir) for k in ("guest", "first_contact")], [2, 2])
+        for kind in ("guest", "first_contact"):
+            with self.subTest(kind), unittest.mock.patch.object(auto_send, "_safe", lambda *a: True), \
+                    unittest.mock.patch.object(auto_send, "kind_of", lambda *a: kind):
+                self.kinded(kind)
+                d = send_draft.read_draft("d1", self.gog)
+                self.assertFalse(auto_send.eligible(d, send_draft.load(self.dir), self.logs, CONF, self.gog, NOON, self.dir))
+
+    def test_odd_values_count_as_two(self):
+        for v in ("3", True, 9, -1, None, 2.5):
+            self.levels(scheduling=v)
+            self.assertEqual(auto_send.level("scheduling", self.dir), 2)
+
+    def test_level_zero_posts_no_card(self):
+        self.levels(scheduling=0)
+        self.scan()
+        self.assertEqual(self.posts, [])
+
+    def test_level_one_posts_the_card_without_a_send_button(self):
+        self.levels(scheduling=1)
+        self.scan()
+        self.assertEqual(self.posts[0][2], {"blocks": []})
+        self.assertIn("No Send button", self.posts[0][1])
+        self.assertFalse(self.events("carded")[-1]["sendable"])
+
+    def test_the_command_line_only_lowers(self):
+        auto_send.main(["level", "reply", "1"], self.dir)
+        self.assertEqual(auto_send.level("reply", self.dir), 1)
+        for args in (["level", "reply", "2"], ["level", "scheduling", "3"], ["level", "nope", "0"], ["level", "reply", "x"], ["on"]):
+            with self.subTest(args), self.assertRaises(SystemExit):
+                auto_send.main(args, self.dir)
+        self.assertEqual([auto_send.level(k, self.dir) for k in ("reply", "scheduling")], [1, 2])
+        self.assertTrue(auto_send.is_on(self.dir))
+        auto_send.main(["off"], self.dir)
+        self.assertEqual((auto_send.is_on(self.dir), auto_send.level("reply", self.dir)), (False, 1))
 
 
 if __name__ == "__main__":

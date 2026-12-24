@@ -35,7 +35,7 @@ def desk_of(d, logs, mine=()):
     return mine[-1]["desk"] if mine else "ea" if LABEL in d["labels"] else None
 
 
-def render(d, card, blocked=False, auto_at=None):
+def render(d, card, blocked=False, auto_at=None, bare=None):
     """(text, presentation, sendable). The email sits in a code block, so nothing in it is formatted away."""
     rows = ["%s: %s" % (h, d[h]) for h in send_draft.SHOWN[1:] if d[h]]
     rows += ["Attached: %s (%d KB)" % (name, -(-size // 1024)) for name, size, _ in d["files"]]
@@ -43,6 +43,7 @@ def render(d, card, blocked=False, auto_at=None):
     fence = "`" * max(3, 1 + max(map(len, re.findall(r"`+", body)), default=0))
     linkedin = [u for u in d["urls"] if "linkedin" in u.lower() and "justintsmith" in u.lower() and u != LINKEDIN]
     why = ("an earlier send of it never confirmed. Check Sent first" if blocked else
+           "%s emails are set to show without one" % bare.replace("_", " ") if bare else
            "it has no recipient" if not (d["To"] or d["Cc"] or d["Bcc"]) else
            "it is too long to show in full" if len(html.escape(body).encode("utf-16-le")) // 2 > LIMIT else
            "its plain-text version says something different" if not d["same"] else
@@ -133,10 +134,12 @@ def scan(dry, only, gog, conf, folder, logs, now, send):
         card = secrets.token_hex(8)
         chat = conf[desk]
         kind = auto_send.kind_of(d, conf, gog)
+        if auto_send.level(kind, folder) == 0:
+            continue
         blocked = send_draft.unconfirmed(events, d["id"])
         held = any(last[e["card"]] == "held" for e in mine)
         auto_at = now + auto_send.WAIT if not blocked and not held and render(d, card)[2] and auto_send.eligible(d, events, logs, conf, gog, now, folder) else None
-        text, presentation, sendable = render(d, card, blocked, auto_at)
+        text, presentation, sendable = render(d, card, blocked, auto_at, kind if auto_send.level(kind, folder) == 1 else None)
         if dry:
             out.append(text)
             continue

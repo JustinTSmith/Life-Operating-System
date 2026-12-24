@@ -278,9 +278,19 @@ def is_on(folder=FOLDER):
     return f.exists() and json.loads(f.read_text()).get("on") is True
 
 
-def switch(on, folder=FOLDER):
+def switch(on, folder=FOLDER, **levels):
+    """Set auto-send on or off (None keeps it), and any levels given; the other levels stay."""
     folder.mkdir(mode=0o700, exist_ok=True)
-    (folder / "auto.json").write_text(json.dumps({"on": on}))
+    f = folder / "auto.json"
+    try:
+        old = json.loads(f.read_text())
+        old = old if isinstance(old, dict) else {}
+    except (OSError, ValueError):
+        old = {}  # "off" must always work
+    new = {"on": old.get("on") is True if on is None else on}
+    if "levels" in old or levels:
+        new["levels"] = dict(old["levels"] if isinstance(old.get("levels"), dict) else {}, **levels)
+    f.write_text(json.dumps(new))
 
 
 def zone():

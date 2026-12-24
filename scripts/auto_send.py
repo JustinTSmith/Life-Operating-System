@@ -3,6 +3,11 @@
 
     python3 scripts/auto_send.py          # is it on, and has it been earned?
     python3 scripts/auto_send.py off      # always works; there is no "on" here, only his tap
+    python3 scripts/auto_send.py level <guest|first_contact|scheduling|reply> <0-2>   # lowers only
+
+Levels (spec/SPEC-autonomy-levels.md): 0 no card, 1 card without Send, 2 card with Send (a missing kind),
+3 auto-send while "on". Only his tap on a question card raises one.
+# shortcut: an agent with shell access could still edit auto.json; the guard is the tap path and the lack of a raising command.
 """
 import json
 import re
@@ -19,6 +24,8 @@ WAIT, PER_DAY, HOURS, NEEDED = 600, 5, range(8, 20), 50
 AIRBNB = re.compile(r"[@.]airbnb\.")
 WHEN = re.compile(r"\b((mon|tues|wednes|thurs|fri|satur|sun)day|tomorrow|noon|\d{1,2}:\d\d|\d{1,2}\s*[ap]\.?m\b)", re.I)
 CALENDAR = re.compile(r"calendly\.com|calendar\.google\.|//cal\.com/|/calendar/", re.I)
+KINDS = ("guest", "first_contact", "scheduling", "reply")
+CEILING = {"guest": 2, "first_contact": 2}
 TAG = re.compile(r"\[(scheduling|follow-up)\]")
 # Unsure counts as yes: any currency sign or amount, or a word that could be about money or law.
 TOUCHY = re.compile(r"[$€£¥]|\d\s*(k|m|usd|cad|eur|gbp|dollars?|percent)\b|%|\b(invoic|refund|reimburs|contract|nda\b|agreement|lawyer|attorney|legal|law\b|"
@@ -26,13 +33,28 @@ TOUCHY = re.compile(r"[$€£¥]|\d\s*(k|m|usd|cad|eur|gbp|dollars?|percent)\b|%
                     r"shares\b|loan|debt|owe|deposit|bank|tax|insur|bill\b|billing|rate\b|rates\b|offer|terms\b|sign(ed|ing|ature)\b|custody|divorce|separation)", re.I)
 
 
-def earned(events):
-    """At least 50 sends by tap, and under 2% of the drafts he was shown were edited first."""
-    shown = {e["draft"] for e in events if e["event"] == "carded" and e["draft"] != QUESTION}
-    draft_of = {e["card"]: e["draft"] for e in events if e["event"] == "carded"}
-    taps = sum(e["event"] == "sent" and not e.get("auto") for e in events)
-    edited = {draft_of[e["card"]] for e in events if e["event"] == "edited"}
+def earned(events, kind=None):
+    """At least 50 sends by tap, and under 2% of the drafts he was shown were edited first. With a kind, only its cards count."""
+    draft_of = {e["card"]: e["draft"] for e in events if e["event"] == "carded" and kind in (None, e.get("kind"))}
+    shown = set(draft_of.values()) - {QUESTION}
+    taps = sum(e["event"] == "sent" and not e.get("auto") and (kind is None or e["card"] in draft_of) for e in events)
+    edited = {draft_of[e["card"]] for e in events if e["event"] == "edited" and (kind is None or e["card"] in draft_of)}
     return taps >= NEEDED and len(edited) < 0.02 * len(shown)
+
+
+def _levels(folder):
+    """auto.json's levels, or None when it has none: then everything is as it was before levels."""
+    try:
+        lv = json.loads((folder / "auto.json").read_text()).get("levels")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return None if lv is None else lv if isinstance(lv, dict) else {}
+
+
+def level(kind, folder=send_draft.FOLDER):
+    n = (_levels(folder) or {}).get(kind, 2)
+    n = n if type(n) is int and 0 <= n <= 3 else 2
+    return min(n, CEILING.get(kind, 3))
 
 
 def in_hours(now):
@@ -48,7 +70,9 @@ def today(events, now):
 def eligible(d, events, logs, conf, gog, now, folder):
     """Every rule, checked by code. Anything unclear or unreadable is a no."""
     try:
-        return is_on(folder) and earned(events) and in_hours(now) and today(events, now) < PER_DAY and _safe(d, logs, conf, gog)
+        kind = kind_of(d, conf, gog)
+        gate = (kind not in CEILING and earned(events)) if _levels(folder) is None else (level(kind, folder) == 3 and earned(events, kind))
+        return is_on(folder) and gate and in_hours(now) and today(events, now) < PER_DAY and _safe(d, logs, conf, gog)
     except Exception:
         return False
 
@@ -91,9 +115,17 @@ def _safe(d, logs, conf, gog):
     return wrote and not TOUCHY.search("\n".join([d["Subject"], d["text"], last["Subject"], last["text"]]))
 
 
-if __name__ == "__main__":
-    if sys.argv[1:] == ["off"]:
-        switch(False)
-    elif sys.argv[1:]:
+def main(args, folder=send_draft.FOLDER):
+    if args == ["off"]:
+        switch(False, folder)
+    elif len(args) == 3 and args[0] == "level" and args[1] in KINDS and args[2] in ("0", "1", "2"):
+        if int(args[2]) > level(args[1], folder):
+            raise SystemExit("%s is at level %d. Only a tap on a question card raises a level." % (args[1], level(args[1], folder)))
+        switch(None, folder, **{args[1]: int(args[2])})
+    elif args:
         raise SystemExit(__doc__)
-    print("auto-send is %s; %s" % ("on" if is_on() else "off", "earned" if earned(send_draft.load()) else "not earned yet"))
+    return "auto-send is %s; %s" % ("on" if is_on(folder) else "off", "earned" if earned(send_draft.load(folder)) else "not earned yet")
+
+
+if __name__ == "__main__":
+    print(main(sys.argv[1:]))
