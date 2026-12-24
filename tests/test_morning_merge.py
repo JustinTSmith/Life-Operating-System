@@ -148,16 +148,17 @@ class Merge(unittest.TestCase):
 
     def ledger(self, *events):
         self.p["send"] = self.p["life"].parent / "ledger.jsonl"
-        self.p["send"].write_text("".join(json.dumps(dict(e, card=e.get("card", "c1"), draft="d1")) + "\n" for e in events))
+        self.p["send"].write_text("".join(json.dumps(dict(e, card=e.get("card", "c1"), draft="d1"), ensure_ascii=False) + "\n" for e in events))  # as the real ledger is written
         return m.build(self.p, NOW, lambda now: COACH)[0]
 
     def test_drafts_waiting_line_tops_the_ea_section_only_when_one_is_undecided(self):
-        shown = {"ts": 1766318400, "event": "carded"}  # Sun 21 Dec 2025, 05:00 UTC-7
+        late = int(datetime(2025, 12, 21, 23, 0, tzinfo=m.auto_send.send_draft.zone()).timestamp())  # Monday already in UTC
+        shown = {"ts": late, "event": "carded", "subject": "a\u2028b"}
         t = self.ledger(shown)
         ea = t.index("EXECUTIVE ASSISTANT")
         self.assertEqual(t[ea:].split("\n")[2], "✍️ 1 draft is waiting on you; the oldest was shown Sun 21 Dec.")
         self.assertLess(t.index("✍️"), t.index("1 - Pick a pool"))
-        self.assertNotIn("✍️", self.ledger(shown, {"ts": 1766318500, "event": "sent"}))
+        self.assertNotIn("✍️", self.ledger(shown, {"ts": late + 60, "event": "sent"}))
         self.assertNotIn("✍️", self.ledger())
 
     def test_a_damaged_ledger_is_said_and_keeps_the_brief(self):

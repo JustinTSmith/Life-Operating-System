@@ -279,6 +279,17 @@ class Levels(Leveled):
         self.assertTrue(auto_send.earned(send_draft.load(self.dir), "reply"))
         self.assertFalse(auto_send.earned(send_draft.load(self.dir), "scheduling"))
 
+    def test_cards_from_before_kinds_do_not_earn_a_kind(self):
+        self.levels(scheduling=3)
+        self.assertFalse(self.is_auto())
+
+    def test_guest_and_first_contact_never_auto_send_without_levels_either(self):
+        for kind in ("guest", "first_contact"):
+            with self.subTest(kind), unittest.mock.patch.object(auto_send, "_safe", lambda *a: True), \
+                    unittest.mock.patch.object(auto_send, "kind_of", lambda *a: kind):
+                d = send_draft.read_draft("d1", self.gog)
+                self.assertFalse(auto_send.eligible(d, send_draft.load(self.dir), self.logs, CONF, self.gog, NOON, self.dir))
+
     def test_edits_count_per_kind(self):
         self.kinded()
         self.kinded("reply", 1)
@@ -329,13 +340,16 @@ class Levels(Leveled):
     def test_the_command_line_only_lowers(self):
         auto_send.main(["level", "reply", "1"], self.dir)
         self.assertEqual(auto_send.level("reply", self.dir), 1)
-        for args in (["level", "reply", "2"], ["level", "scheduling", "3"], ["level", "nope", "0"], ["level", "reply", "x"], ["on"]):
+        for args in (["level", "reply", "2"], ["level", "scheduling", "3"], ["level", "nope", "0"], ["level", "reply", "x"], ["on"], ["level", "first_contact", "3"]):
             with self.subTest(args), self.assertRaises(SystemExit):
                 auto_send.main(args, self.dir)
         self.assertEqual([auto_send.level(k, self.dir) for k in ("reply", "scheduling")], [1, 2])
         self.assertTrue(auto_send.is_on(self.dir))
         auto_send.main(["off"], self.dir)
         self.assertEqual((auto_send.is_on(self.dir), auto_send.level("reply", self.dir)), (False, 1))
+        self.levels(reply=3)
+        with self.assertRaises(SystemExit):
+            auto_send.main(["level", "reply", "3"], self.dir)
 
 
 class KindAsk(Leveled):
@@ -380,7 +394,7 @@ class KindAsk(Leveled):
 DAY = 86400
 LEDGER = [  # (ts, event, card, more)
     (NOON, "carded", "c1", {"draft": "d1", "kind": "reply"}), (NOON + 600, "sent", "c1", {}),
-    (NOON, "carded", "c2", {"draft": "d2", "kind": "reply"}), (NOON + 1200, "edited", "c2", {}),
+    (NOON, "carded", "c2", {"draft": "d2", "kind": "reply"}), (NOON + 1200, "edited", "c2", {}), (NOON + 9000, "gone", "c2", {}),
     (NOON + 1200, "carded", "c3", {"draft": "d2", "kind": "reply"}), (NOON + 4800, "declined", "c3", {}), (NOON + 4900, "sent", "c3", {}),  # only the first decision counts
     (NOON + 100, "carded", "c4", {"draft": "d4", "kind": "reply"}), (NOON + 200, "failed", "c4", {}),
     (NOON, "carded", "c8", {"draft": "d8", "kind": "reply"}), (NOON + 600, "sent", "c8", {"auto": True}),
