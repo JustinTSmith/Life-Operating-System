@@ -383,11 +383,11 @@ def act(card, made, action, gog, folder, auto=False):
             return {"status": "retry", "text": "Not sent: I couldn't read the draft (%s). Tap Send to try again." % str(e)[:120]}
         if d["fp"] != made["fp"] or not (made.get("sendable") and d["whole"] and d["same"]):
             return end("edited")
-        if not made.get("kind"):  # a card from before kinds: classify what would go out now (unreadable is first_contact)
-            kind = auto_send.kind_of(d, {}, gog)
-            if auto_send.level(kind, folder) < 2:
-                return below(kind)
-        if auto and not auto_send.granted(made.get("kind"), folder):  # withdrawn during the wait or since the last check
+        # A card from before kinds: classify what would go out now (unreadable is first_contact).
+        kind = made.get("kind") or auto_send.kind_of(d, {}, gog)
+        if auto_send.level(kind, folder) < 2:
+            return below(kind)
+        if auto and not auto_send.granted(kind, folder):  # withdrawn during the wait or since the last check
             return end("held")
         record("sending")
         try:

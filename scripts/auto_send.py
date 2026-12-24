@@ -133,12 +133,14 @@ def _decisions(events):
         if e["event"] in ("sent", "declined", "edited", "gone") and e["card"] in cards and e["card"] not in gone:
             first.setdefault(e["card"], e["ts"])
     latest = {e["draft"]: c for c, e in cards.items()}  # waiting is per draft: an older card (e.g. held) was replaced
-    return cards, first, sorted(cards[c]["ts"] for c in latest.values() if c not in first and c not in gone)
+    last = send_draft.states(events)
+    stuck = [c for c in latest.values() if last[c] in ("sending", "unknown")]  # a send that never confirmed: check Sent, no tap can settle it
+    return cards, first, sorted(cards[c]["ts"] for c in latest.values() if c not in first and c not in gone and c not in stuck), len(stuck)
 
 
 def report(events, folder=send_draft.FOLDER):
     """Time to decision: a card's first decision minus when it was shown."""
-    cards, first, waiting = _decisions(events)
+    cards, first, waiting, stuck = _decisions(events)
     kinds = {}
     for k in KINDS:
         mine = [c for c, e in cards.items() if e.get("kind") == k]  # cards from before kinds existed have none
@@ -149,7 +151,7 @@ def report(events, folder=send_draft.FOLDER):
                     "tapped": sum(e["event"] == "sent" and not e.get("auto") and e["card"] in mine for e in events),
                     "edit_rate": round(len(edited) / len(shown), 3) if shown else None,
                     "median_minutes": round(statistics.median(waits) / 60, 1) if waits else None}
-    return {"kinds": kinds, "undecided": len(waiting), "oldest": str(_day(waiting[0]).date()) if waiting else None}
+    return {"kinds": kinds, "undecided": len(waiting), "oldest": str(_day(waiting[0]).date()) if waiting else None, "unconfirmed": stuck}
 
 
 def _day(ts):
@@ -173,6 +175,8 @@ def _text(r):
         k, v["level"], v["shown"], v["tapped"], "-" if v["edit_rate"] is None else "%g%%" % (100 * v["edit_rate"]),
         "no decisions yet" if v["median_minutes"] is None else "median %g min to decide" % v["median_minutes"]) for k, v in r["kinds"].items()]
     out.append("%d cards undecided; the oldest was shown %s." % (r["undecided"], _shown(r["oldest"])) if r["undecided"] else "No cards undecided.")
+    if r["unconfirmed"]:
+        out.append("%d send%s never confirmed; check Sent in Gmail." % (r["unconfirmed"], "" if r["unconfirmed"] == 1 else "s"))
     return "\n".join(out)
 
 

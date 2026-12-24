@@ -310,6 +310,16 @@ class Levels(Leveled):
             self.assertFalse(self.is_auto())
             self.assertEqual(self.events("carded")[-1]["kind"], "first_contact")
 
+    def test_an_auto_card_from_before_kinds_is_checked_by_the_kind_of_its_draft(self):
+        self.kinded()
+        self.levels(scheduling=3)
+        self.scan()
+        ledger = self.dir / "ledger.jsonl"
+        ledger.write_text(ledger.read_text().replace('"kind": "scheduling", "auto_at"', '"auto_at"'))
+        self.assertNotIn("kind", [e for e in self.events("carded") if e.get("auto_at")][-1])
+        self.scan(now=NOON + 700)
+        self.assertEqual(len(self.gog.sent), 1)
+
     def test_cards_from_before_kinds_do_not_earn_a_kind(self):
         self.levels(scheduling=3)
         self.assertFalse(self.is_auto())
@@ -603,6 +613,15 @@ class Report(Leveled):
         r = auto_send.report(events, self.dir)
         self.assertEqual((r["undecided"], r["oldest"], r["kinds"]["reply"]["median_minutes"]), (3, "2027-01-12", 15.0))
         self.assertIn("3 drafts are waiting", auto_send.waiting(events))
+
+    def test_a_send_that_never_confirmed_is_not_waiting_on_a_decision(self):
+        events = [dict(ts=NOON - DAY, event="carded", card="u1", draft="du", kind="reply"), dict(ts=NOON - DAY + 60, event="sending", card="u1"),
+                  dict(ts=NOON - DAY + 90, event="unknown", card="u1"),
+                  dict(ts=NOON - DAY, event="carded", card="u2", draft="dv", kind="reply"), dict(ts=NOON - DAY + 60, event="sending", card="u2")]
+        r = auto_send.report(events, self.dir)
+        self.assertEqual((r["undecided"], r["unconfirmed"]), (0, 2))
+        self.assertIsNone(auto_send.waiting(events))
+        self.assertIn("2 sends never confirmed", auto_send._text(r))
 
     def test_command_prints_text_or_json(self):
         text = auto_send.main(["report"], self.dir)
