@@ -127,6 +127,16 @@ class Sources(unittest.TestCase):
         got = q.meetings([typed("focusTime"), typed("outOfOffice"), typed("workingLocation"), typed("default")], SUN)
         self.assertEqual([i["id"] for i in got], ["meeting:default"])
 
+    def test_a_cancelled_event_with_no_start_does_not_cost_the_other_meetings(self):
+        self.assertEqual([i["id"] for i in q.meetings([{"id": "gone", "status": "cancelled"}, EVENTS[0]], SUN)], ["meeting:e1"])
+
+    def test_a_notion_answer_that_was_cut_off_is_not_pulled(self):
+        with self.assertRaisesRegex(q.NotPulled, "more rows than the audit saved"):
+            q.notion(json.dumps(dict(ROWS, has_more=True)), SUN)
+        with self.assertRaisesRegex(q.NotPulled, "more rows than the audit saved"):
+            q.notion(json.dumps([dict(ROWS["results"][0], url=PAGE % n) for n in range(q.NOTION_LIMIT)]), SUN)
+        self.assertEqual(len(q.notion(json.dumps(dict(ROWS, has_more=False)), SUN)), 2)
+
     def test_a_calendar_row_with_no_start_is_not_pulled(self):
         for bad in ([{}], [{"id": "x", "start": {}}]):
             with self.assertRaises(KeyError):

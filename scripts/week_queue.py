@@ -55,6 +55,9 @@ def _item(id, source, kind, title, project=None, due=None, url=None, age_days=No
     return {"id": id, "source": source, "kind": kind, "title": title, "project": project, "due": due, "url": url, "age_days": age_days}
 
 
+NOTION_LIMIT = 100  # the LIMIT in the audit's query; a full page may have been cut off
+
+
 def _rows(answer):
     if not isinstance(answer, list):  # {} would iterate as nothing and read as zero
         raise NotPulled("the answer is not a list")
@@ -68,8 +71,11 @@ def notion(text, now):
     d = json.loads(text)
     if isinstance(d, dict) and d.get("not_pulled"):
         raise NotPulled(str(d["not_pulled"])[:200])
+    rows = _rows(d["results"] if isinstance(d, dict) else d)
+    if len(rows) >= NOTION_LIMIT or isinstance(d, dict) and d.get("has_more"):
+        raise NotPulled("more rows than the audit saved")
     out = []
-    for r in _rows(d["results"] if isinstance(d, dict) else d):
+    for r in rows:
         project = r.get("Project")
         project = json.loads(project) if isinstance(project, str) else project
         created = r.get("createdTime") and _when(r["createdTime"])
@@ -115,10 +121,12 @@ def meetings(events, now):
     """One prep item per timed meeting not yet over; all-day, cancelled, declined and non-meeting events (focus time) are left out."""
     out = []
     for e in _rows(events):
+        if e.get("status") == "cancelled":  # may carry no start at all
+            continue
         start = e["start"].get("dateTime")
         if not start:
             e["start"]["date"]  # all-day; a row with neither start form raises and fails the source
-        elif (e.get("status") != "cancelled" and e.get("eventType", "default") == "default"
+        elif (e.get("eventType", "default") == "default"
               and not any(a.get("self") and a.get("responseStatus") == "declined" for a in e.get("attendees") or [])
               and _when((e.get("end") or {}).get("dateTime") or start) > now):
             out.append(_item("meeting:" + e["id"], "calendar", "prep", "Prep: " + e.get("summary", "(no title)"),
