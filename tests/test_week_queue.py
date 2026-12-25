@@ -109,6 +109,22 @@ class Sources(unittest.TestCase):
                 on("ahead", "2026-12-31T10:00:00-07:00", "2026-12-31T10:30:00-07:00"), {"id": "no-end", "start": {"dateTime": "2026-12-28T10:00:00-07:00"}}]
         self.assertEqual([i["id"] for i in q.meetings(week, WED)], ["meeting:running", "meeting:ahead"])
 
+    def test_a_cut_off_coach_answer_is_not_pulled(self):
+        self.assertEqual([i["id"] for i in q.snapshot({"count": 2, "items": LOOPS}, SUN)], ["loop:l1"])
+        with self.assertRaisesRegex(q.NotPulled, "2 of 201 loops"):
+            q.snapshot({"count": 201, "items": LOOPS}, SUN)
+
+    def test_a_deferred_loop_sleeps_until_its_date_as_in_the_coach(self):
+        later = lambda id, due: dict(LOOPS[0], id=id, type="deferred", due_date=due)
+        got = q.loops([later("someday", None), later("next-week", "2026-12-30"), later("today", "2026-12-27"), later("past", "2026-12-20"),
+                       dict(LOOPS[0], id="stopped", status="dropped")], SUN)
+        self.assertEqual([i["id"] for i in got], ["loop:today", "loop:past"])
+
+    def test_focus_time_and_out_of_office_are_not_meetings(self):
+        typed = lambda t: dict(EVENTS[0], id=t, eventType=t)
+        got = q.meetings([typed("focusTime"), typed("outOfOffice"), typed("workingLocation"), typed("default")], SUN)
+        self.assertEqual([i["id"] for i in got], ["meeting:default"])
+
     def test_a_declined_invitation_needs_no_prep(self):
         invite = lambda id, mine, theirs: dict(EVENTS[0], id=id, attendees=[{"email": "me@example.com", "self": True, "responseStatus": mine},
                                                                              {"email": "them@example.com", "responseStatus": theirs}])

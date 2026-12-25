@@ -91,20 +91,31 @@ def cards(events, now):
                   age_days=_age(datetime.fromtimestamp(e["ts"], timezone.utc), now)) for e in auto_send._decisions(events)[2]]
 
 
+LIVE = ("open", "in_progress", "waiting", "blocked", "scheduled", "overdue")  # the coach's own list of loops still open
+
+
+def snapshot(answer, now):
+    """The coach's answer stops at 200 rows, closed ones included; past that an open loop could be missing."""
+    if answer["count"] > len(_rows(answer["items"])):
+        raise NotPulled("the coach returned %d of %d loops" % (len(answer["items"]), answer["count"]))
+    return loops(answer["items"], now)
+
+
 def loops(items, now):
-    """Open loops, except one due more than 14 days out (the same horizon as the Notion query)."""
+    """Open loops as the coach lists them (a deferred one sleeps until its date), except one due more than 14 days out."""
+    today = str(now.astimezone(TZ).date())
     horizon = str(now.astimezone(TZ).date() + timedelta(days=14))
     open_ = [_item("loop:" + i["id"], "coach", "loop", i["description"], due=i.get("due_date") or None,
                    age_days=_age(i.get("source_date") and datetime.strptime(i["source_date"], "%Y-%m-%d").replace(tzinfo=TZ), now))
-             for i in _rows(items) if i["status"] not in ("done", "cancelled")]
+             for i in _rows(items) if i["status"] in LIVE and not (i.get("type") == "deferred" and (i.get("due_date") or "9")[:10] > today)]
     return [i for i in open_ if not i["due"] or i["due"][:10] <= horizon]
 
 
 def meetings(events, now):
-    """One prep item per timed meeting not yet over; all-day, cancelled and declined events are left out."""
+    """One prep item per timed meeting not yet over; all-day, cancelled, declined and non-meeting events (focus time) are left out."""
     return [_item("meeting:" + e["id"], "calendar", "prep", "Prep: " + e.get("summary", "(no title)"),
                   due=str(_when(e["start"]["dateTime"]).astimezone(TZ).date()), url=e.get("htmlLink"))
-            for e in _rows(events) if e.get("status") != "cancelled" and "dateTime" in e.get("start", {})
+            for e in _rows(events) if e.get("status") != "cancelled" and "dateTime" in e.get("start", {}) and e.get("eventType", "default") == "default"
             and not any(a.get("self") and a.get("responseStatus") == "declined" for a in e.get("attendees") or [])
             and _when((e.get("end") or {}).get("dateTime") or e["start"]["dateTime"]) > now]
 
@@ -150,7 +161,7 @@ def _calendar(now):
 
 def _loops(now):
     out = subprocess.run([str(HOME / ".openclaw/bin/ea-open-loops")], capture_output=True, text=True, timeout=60, check=True).stdout
-    return loops(json.loads(out)["items"], now)
+    return snapshot(json.loads(out), now)
 
 
 def main(dry=False):
