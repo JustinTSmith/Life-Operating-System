@@ -132,7 +132,7 @@ def _safe(d, logs, conf, gog):
 
 
 def _decisions(events):
-    """Draft cards (question cards left out), when each was first sent, declined, edited or gone, and and each
+    """Draft cards (question cards left out), when each was first sent, declined, edited or gone, and each
     waiting draft's latest card, oldest first. A card whose draft went missing from Gmail's list neither waits nor counts time until it is found again."""
     cards = {e["card"]: e for e in events if e["event"] == "carded" and e["draft"] != QUESTION}
     gone = {c for c, m in send_draft.marks(events).items() if m == "missing"}
