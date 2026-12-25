@@ -41,6 +41,10 @@ def audit_day(now):
     return str(target_week(now)[0] - timedelta(days=1))
 
 
+def _when(text):
+    return datetime.fromisoformat(text.replace("Z", "+00:00"))
+
+
 def _age(then, now):
     return then and (now.astimezone(TZ).date() - then.astimezone(TZ).date()).days
 
@@ -62,11 +66,18 @@ def notion(text, now):
     for r in d["results"] if isinstance(d, dict) else d:
         project = r.get("Project")
         project = json.loads(project) if isinstance(project, str) else project
-        created = r.get("createdTime") and datetime.fromisoformat(r["createdTime"].replace("Z", "+00:00"))
+        created = r.get("createdTime") and _when(r["createdTime"])
         out.append(_item("notion:" + r["url"].rstrip("/").rsplit("/", 1)[-1], "notion",
                          "approval" if r.get("Acceptance Decision") == "Awaiting human acceptance" else "task",
                          r["Task name"], project[0] if project else None, r.get("date:Due:start"), r["url"], _age(created, now)))
     return out
+
+
+def ledger(folder=auto_send.send_draft.FOLDER):
+    """The send ledger's events. A missing ledger is unknown, not zero waiting; an empty one is zero."""
+    if not (folder / "ledger.jsonl").exists():
+        raise NotPulled("no send ledger")
+    return auto_send.send_draft.load(folder)
 
 
 def cards(events, now):
@@ -82,11 +93,12 @@ def loops(items, now):
             for i in items if i["status"] not in ("done", "cancelled") and (i.get("due_date") or "") <= horizon]
 
 
-def meetings(events):
-    """One prep item per timed meeting; all-day and cancelled events are left out."""
+def meetings(events, now):
+    """One prep item per timed meeting not yet over; all-day and cancelled events are left out."""
     return [_item("meeting:" + e["id"], "calendar", "prep", "Prep: " + e.get("summary", "(no title)"),
-                  due=str(datetime.fromisoformat(e["start"]["dateTime"].replace("Z", "+00:00")).astimezone(TZ).date()), url=e.get("htmlLink"))
-            for e in events if e.get("status") != "cancelled" and "dateTime" in e.get("start", {})]
+                  due=str(_when(e["start"]["dateTime"]).astimezone(TZ).date()), url=e.get("htmlLink"))
+            for e in events if e.get("status") != "cancelled" and "dateTime" in e.get("start", {})
+            and _when((e.get("end") or {}).get("dateTime") or e["start"]["dateTime"]) > now]
 
 
 def build(now, sources):
@@ -96,7 +108,7 @@ def build(now, sources):
         try:
             for i in pull():
                 items.setdefault(i["id"], i)
-        except (NotPulled, OSError, ValueError, LookupError, TypeError, AttributeError, subprocess.SubprocessError) as e:  # a malformed row fails its source, not the queue
+        except Exception as e:  # whatever goes wrong in a source fails that source, not the queue
             reason = str(e) if isinstance(e, NotPulled) else "%s: %s" % (type(e).__name__, str(e)[:200])
             not_pulled.append({"source": name, "reason": reason})
     ordered = sorted(items.values(), key=lambda i: (i["due"] is None, i["due"] or "", -(i["age_days"] or 0)))
@@ -125,7 +137,7 @@ def _calendar(now):
     edge = lambda d: datetime(d.year, d.month, d.day, tzinfo=TZ).isoformat()
     out = subprocess.run(["gog", "calendar", "events", *cals, "--from", edge(monday), "--to", edge(sunday + timedelta(days=1)),
                           "--json", "--results-only", "--all-pages"], capture_output=True, text=True, timeout=90, check=True).stdout
-    return meetings(json.loads(out))
+    return meetings(json.loads(out), now)
 
 
 def _loops(now):
@@ -139,7 +151,7 @@ def main(dry=False):
     day = now.astimezone(TZ).strftime("%Y-%m-%d")
     rows = DESKS["ea"]["folder"] / ("week-queue-notion-%s.json" % audit_day(now))
     queue = build(now, {"notion": lambda: notion(rows.read_text() if rows.exists() else None, now),
-                        "send": lambda: cards(auto_send.send_draft.load(), now),
+                        "send": lambda: cards(ledger(), now),
                         "coach": lambda: _loops(now), "calendar": lambda: _calendar(now)})
     if dry:
         return json.dumps(queue, indent=1, ensure_ascii=False)

@@ -1,4 +1,4 @@
-import json, sys, unittest
+import json, sys, tempfile, unittest
 from datetime import date, datetime, timezone
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
@@ -26,7 +26,7 @@ EVENTS = [{"id": "e1", "summary": "Discovery call", "status": "confirmed", "html
 
 def sources(**over):
     s = {"notion": lambda: q.notion(json.dumps(ROWS), SUN), "send": lambda: q.cards([CARD], SUN),
-         "coach": lambda: q.loops(LOOPS, SUN), "calendar": lambda: q.meetings(EVENTS)}
+         "coach": lambda: q.loops(LOOPS, SUN), "calendar": lambda: q.meetings(EVENTS, SUN)}
     s.update(over)
     return s
 
@@ -92,7 +92,7 @@ class Sources(unittest.TestCase):
 
     def test_a_meeting_is_dated_in_the_planning_zone(self):
         late = [{"id": "e4", "summary": "Late call", "start": {"dateTime": "2026-12-30T02:00:00Z"}}]
-        self.assertEqual(q.meetings(late)[0]["due"], "2026-12-29")
+        self.assertEqual(q.meetings(late, SUN)[0]["due"], "2026-12-29")
 
     def test_no_calendars_named_is_not_pulled_rather_than_the_default_calendar(self):
         for config in (None, "{}", '{"meeting_calendars": []}'):
@@ -100,8 +100,23 @@ class Sources(unittest.TestCase):
                 q.calendars(config)
         self.assertEqual(q.calendars('{"meeting_calendars": ["A", "B"]}'), ["--cal", "A", "--cal", "B"])
 
+    def test_a_meeting_that_has_ended_needs_no_prep(self):
+        on = lambda id, start, end: {"id": id, "start": {"dateTime": start}, "end": {"dateTime": end}}
+        week = [on("over", "2026-12-29T10:00:00-07:00", "2026-12-29T10:30:00-07:00"), on("running", "2026-12-30T08:30:00-07:00", "2026-12-30T09:30:00-07:00"),
+                on("ahead", "2026-12-31T10:00:00-07:00", "2026-12-31T10:30:00-07:00"), {"id": "no-end", "start": {"dateTime": "2026-12-28T10:00:00-07:00"}}]
+        self.assertEqual([i["id"] for i in q.meetings(week, WED)], ["meeting:running", "meeting:ahead"])
+
+    def test_a_missing_send_ledger_is_not_pulled_and_an_empty_one_is_zero(self):
+        with tempfile.TemporaryDirectory() as d:
+            with self.assertRaisesRegex(q.NotPulled, "no send ledger"):
+                q.ledger(Path(d))
+            (Path(d) / "ledger.jsonl").write_text("")
+            self.assertEqual(q.ledger(Path(d)), [])
+            (Path(d) / "ledger.jsonl").write_text(json.dumps(CARD) + "\n")
+            self.assertEqual([i["id"] for i in q.cards(q.ledger(Path(d)), SUN)], ["card:c1"])
+
     def test_meetings_skip_all_day_and_cancelled(self):
-        self.assertEqual(q.meetings(EVENTS), [{"id": "meeting:e1", "source": "calendar", "kind": "prep", "title": "Prep: Discovery call",
+        self.assertEqual(q.meetings(EVENTS, SUN), [{"id": "meeting:e1", "source": "calendar", "kind": "prep", "title": "Prep: Discovery call",
                                                "project": None, "due": "2026-12-29", "url": "https://cal.example.com/e1", "age_days": None}])
 
 
@@ -128,6 +143,11 @@ class Build(unittest.TestCase):
         out = q.build(SUN, sources(notion=lambda: q.notion('{"results": [null]}', SUN), coach=lambda: q.loops([{"id": "x"}], SUN)))
         self.assertEqual([p["source"] for p in out["not_pulled"]], ["notion", "coach"])
         self.assertEqual({i["source"] for i in out["items"]}, {"send", "calendar"})
+
+    def test_any_error_in_a_source_stays_in_that_source(self):
+        out = q.build(SUN, sources(send=lambda: q.cards([dict(CARD, ts=1e20)], SUN)))
+        self.assertEqual([p["source"] for p in out["not_pulled"]], ["send"])
+        self.assertEqual({i["source"] for i in out["items"]}, {"notion", "coach", "calendar"})
 
     def test_a_source_that_was_not_pulled_is_never_a_zero(self):
         out = q.build(SUN, sources(notion=lambda: q.notion(None, SUN)))
