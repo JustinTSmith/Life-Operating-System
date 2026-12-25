@@ -88,9 +88,10 @@ def cards(events, now):
 def loops(items, now):
     """Open loops, except one due more than 14 days out (the same horizon as the Notion query)."""
     horizon = str(now.astimezone(TZ).date() + timedelta(days=14))
-    return [_item("loop:" + i["id"], "coach", "loop", i["description"], due=i.get("due_date"),
-                  age_days=_age(i.get("source_date") and datetime.strptime(i["source_date"], "%Y-%m-%d").replace(tzinfo=TZ), now))
-            for i in items if i["status"] not in ("done", "cancelled") and (i.get("due_date") or "") <= horizon]
+    open_ = [_item("loop:" + i["id"], "coach", "loop", i["description"], due=i.get("due_date") or None,
+                   age_days=_age(i.get("source_date") and datetime.strptime(i["source_date"], "%Y-%m-%d").replace(tzinfo=TZ), now))
+             for i in items if i["status"] not in ("done", "cancelled")]
+    return [i for i in open_ if not i["due"] or i["due"][:10] <= horizon]
 
 
 def meetings(events, now):
@@ -126,7 +127,7 @@ def line(queue):
 def calendars(config):
     """--cal arguments from the config text. None named is an error: gog would fall back to the primary calendar."""
     names = json.loads(config or "{}").get("meeting_calendars")
-    if not names:
+    if not (isinstance(names, list) and names and all(isinstance(n, str) and n.strip() for n in names)):
         raise NotPulled("no meeting calendars configured")
     return [x for c in names for x in ("--cal", c)]
 

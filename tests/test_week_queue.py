@@ -89,13 +89,16 @@ class Sources(unittest.TestCase):
     def test_a_loop_due_more_than_14_days_out_waits_for_a_later_week(self):
         far = [dict(LOOPS[0], id="l3", due_date="2027-01-11"), dict(LOOPS[0], id="l4", due_date="2027-01-10"), dict(LOOPS[0], id="l5", due_date=None)]
         self.assertEqual([i["id"] for i in q.loops(far, SUN)], ["loop:l4", "loop:l5"])
+        self.assertEqual(len(q.loops([dict(LOOPS[0], due_date="2027-01-10T09:00:00-07:00")], SUN)), 1)  # a time on the last day still counts
+        with self.assertRaises(ValueError):  # not a date: the source fails, the loop is not quietly dropped
+            q.loops([dict(LOOPS[0], due_date="soon")], SUN)
 
     def test_a_meeting_is_dated_in_the_planning_zone(self):
         late = [{"id": "e4", "summary": "Late call", "start": {"dateTime": "2026-12-30T02:00:00Z"}}]
         self.assertEqual(q.meetings(late, SUN)[0]["due"], "2026-12-29")
 
     def test_no_calendars_named_is_not_pulled_rather_than_the_default_calendar(self):
-        for config in (None, "{}", '{"meeting_calendars": []}'):
+        for config in (None, "{}", '{"meeting_calendars": []}', '{"meeting_calendars": "Work"}', '{"meeting_calendars": ["A", " "]}', '{"meeting_calendars": [1]}'):
             with self.assertRaisesRegex(q.NotPulled, "no meeting calendars configured"):
                 q.calendars(config)
         self.assertEqual(q.calendars('{"meeting_calendars": ["A", "B"]}'), ["--cal", "A", "--cal", "B"])
