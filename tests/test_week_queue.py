@@ -74,6 +74,20 @@ class Sources(unittest.TestCase):
         self.assertEqual(q.loops(LOOPS, SUN), [{"id": "loop:l1", "source": "coach", "kind": "loop", "title": "file the receipts",
                                                 "project": None, "due": "2026-12-29", "url": None, "age_days": 20}])
 
+    def test_a_loop_due_more_than_14_days_out_waits_for_a_later_week(self):
+        far = [dict(LOOPS[0], id="l3", due_date="2027-01-11"), dict(LOOPS[0], id="l4", due_date="2027-01-10"), dict(LOOPS[0], id="l5", due_date=None)]
+        self.assertEqual([i["id"] for i in q.loops(far, SUN)], ["loop:l4", "loop:l5"])
+
+    def test_a_meeting_is_dated_in_the_planning_zone(self):
+        late = [{"id": "e4", "summary": "Late call", "start": {"dateTime": "2026-12-30T02:00:00Z"}}]
+        self.assertEqual(q.meetings(late)[0]["due"], "2026-12-29")
+
+    def test_no_calendars_named_is_not_pulled_rather_than_the_default_calendar(self):
+        for config in (None, "{}", '{"meeting_calendars": []}'):
+            with self.assertRaisesRegex(q.NotPulled, "no meeting calendars configured"):
+                q.calendars(config)
+        self.assertEqual(q.calendars('{"meeting_calendars": ["A", "B"]}'), ["--cal", "A", "--cal", "B"])
+
     def test_meetings_skip_all_day_and_cancelled(self):
         self.assertEqual(q.meetings(EVENTS), [{"id": "meeting:e1", "source": "calendar", "kind": "prep", "title": "Prep: Discovery call",
                                                "project": None, "due": "2026-12-29", "url": "https://cal.example.com/e1", "age_days": None}])
@@ -97,6 +111,11 @@ class Build(unittest.TestCase):
             out = q.build(SUN, sources(**{name: boom}))
             self.assertEqual(out["not_pulled"], [{"source": name, "reason": "OSError: disk says no"}], name)
             self.assertEqual(len({i["source"] for i in out["items"]}), 3, name)
+
+    def test_a_malformed_row_fails_its_own_source_only(self):
+        out = q.build(SUN, sources(notion=lambda: q.notion('{"results": [null]}', SUN), coach=lambda: q.loops([{"id": "x"}], SUN)))
+        self.assertEqual([p["source"] for p in out["not_pulled"]], ["notion", "coach"])
+        self.assertEqual({i["source"] for i in out["items"]}, {"send", "calendar"})
 
     def test_a_source_that_was_not_pulled_is_never_a_zero(self):
         out = q.build(SUN, sources(notion=lambda: q.notion(None, SUN)))

@@ -68,15 +68,17 @@ def cards(events, now):
 
 
 def loops(items, now):
+    """Open loops, except one due more than 14 days out (the same horizon as the Notion query)."""
+    horizon = str(now.astimezone(TZ).date() + timedelta(days=14))
     return [_item("loop:" + i["id"], "coach", "loop", i["description"], due=i.get("due_date"),
                   age_days=_age(i.get("source_date") and datetime.strptime(i["source_date"], "%Y-%m-%d").replace(tzinfo=TZ), now))
-            for i in items if i["status"] not in ("done", "cancelled")]
+            for i in items if i["status"] not in ("done", "cancelled") and (i.get("due_date") or "") <= horizon]
 
 
 def meetings(events):
     """One prep item per timed meeting; all-day and cancelled events are left out."""
     return [_item("meeting:" + e["id"], "calendar", "prep", "Prep: " + e.get("summary", "(no title)"),
-                  due=e["start"]["dateTime"][:10], url=e.get("htmlLink"))
+                  due=str(datetime.fromisoformat(e["start"]["dateTime"].replace("Z", "+00:00")).astimezone(TZ).date()), url=e.get("htmlLink"))
             for e in events if e.get("status") != "cancelled" and "dateTime" in e.get("start", {})]
 
 
@@ -87,7 +89,7 @@ def build(now, sources):
         try:
             for i in pull():
                 items.setdefault(i["id"], i)
-        except (NotPulled, OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as e:
+        except (NotPulled, OSError, ValueError, LookupError, TypeError, AttributeError, subprocess.SubprocessError) as e:  # a malformed row fails its source, not the queue
             reason = str(e) if isinstance(e, NotPulled) else "%s: %s" % (type(e).__name__, str(e)[:200])
             not_pulled.append({"source": name, "reason": reason})
     ordered = sorted(items.values(), key=lambda i: (i["due"] is None, i["due"] or "", -(i["age_days"] or 0)))
@@ -102,12 +104,18 @@ def line(queue):
     return "Needs you this week: %s.%s" % (", ".join(parts) or "nothing listed", missing)
 
 
-def _calendar(now):
-    if not CONFIG.exists():
+def calendars(config):
+    """--cal arguments from the config text. None named is an error: gog would fall back to the primary calendar."""
+    names = json.loads(config or "{}").get("meeting_calendars")
+    if not names:
         raise NotPulled("no meeting calendars configured")
+    return [x for c in names for x in ("--cal", c)]
+
+
+def _calendar(now):
+    cals = calendars(CONFIG.read_text() if CONFIG.exists() else None)
     monday, sunday = target_week(now)
     edge = lambda d: datetime(d.year, d.month, d.day, tzinfo=TZ).isoformat()
-    cals = [x for c in json.loads(CONFIG.read_text())["meeting_calendars"] for x in ("--cal", c)]
     out = subprocess.run(["gog", "calendar", "events", *cals, "--from", edge(monday), "--to", edge(sunday + timedelta(days=1)),
                           "--json", "--results-only", "--all-pages"], capture_output=True, text=True, timeout=90, check=True).stdout
     return meetings(json.loads(out))
