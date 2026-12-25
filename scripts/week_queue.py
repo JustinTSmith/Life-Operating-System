@@ -55,6 +55,12 @@ def _item(id, source, kind, title, project=None, due=None, url=None, age_days=No
     return {"id": id, "source": source, "kind": kind, "title": title, "project": project, "due": due, "url": url, "age_days": age_days}
 
 
+def _rows(answer):
+    if not isinstance(answer, list):  # {} would iterate as nothing and read as zero
+        raise NotPulled("the answer is not a list")
+    return answer
+
+
 def notion(text, now):
     """The rows the audit saved: the query's result, a bare list, or {"not_pulled": reason}."""
     if text is None:
@@ -63,7 +69,7 @@ def notion(text, now):
     if isinstance(d, dict) and d.get("not_pulled"):
         raise NotPulled(str(d["not_pulled"])[:200])
     out = []
-    for r in d["results"] if isinstance(d, dict) else d:
+    for r in _rows(d["results"] if isinstance(d, dict) else d):
         project = r.get("Project")
         project = json.loads(project) if isinstance(project, str) else project
         created = r.get("createdTime") and _when(r["createdTime"])
@@ -90,15 +96,16 @@ def loops(items, now):
     horizon = str(now.astimezone(TZ).date() + timedelta(days=14))
     open_ = [_item("loop:" + i["id"], "coach", "loop", i["description"], due=i.get("due_date") or None,
                    age_days=_age(i.get("source_date") and datetime.strptime(i["source_date"], "%Y-%m-%d").replace(tzinfo=TZ), now))
-             for i in items if i["status"] not in ("done", "cancelled")]
+             for i in _rows(items) if i["status"] not in ("done", "cancelled")]
     return [i for i in open_ if not i["due"] or i["due"][:10] <= horizon]
 
 
 def meetings(events, now):
-    """One prep item per timed meeting not yet over; all-day and cancelled events are left out."""
+    """One prep item per timed meeting not yet over; all-day, cancelled and declined events are left out."""
     return [_item("meeting:" + e["id"], "calendar", "prep", "Prep: " + e.get("summary", "(no title)"),
                   due=str(_when(e["start"]["dateTime"]).astimezone(TZ).date()), url=e.get("htmlLink"))
-            for e in events if e.get("status") != "cancelled" and "dateTime" in e.get("start", {})
+            for e in _rows(events) if e.get("status") != "cancelled" and "dateTime" in e.get("start", {})
+            and not any(a.get("self") and a.get("responseStatus") == "declined" for a in e.get("attendees") or [])
             and _when((e.get("end") or {}).get("dateTime") or e["start"]["dateTime"]) > now]
 
 

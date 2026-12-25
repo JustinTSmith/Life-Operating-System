@@ -109,6 +109,18 @@ class Sources(unittest.TestCase):
                 on("ahead", "2026-12-31T10:00:00-07:00", "2026-12-31T10:30:00-07:00"), {"id": "no-end", "start": {"dateTime": "2026-12-28T10:00:00-07:00"}}]
         self.assertEqual([i["id"] for i in q.meetings(week, WED)], ["meeting:running", "meeting:ahead"])
 
+    def test_a_declined_invitation_needs_no_prep(self):
+        invite = lambda id, mine, theirs: dict(EVENTS[0], id=id, attendees=[{"email": "me@example.com", "self": True, "responseStatus": mine},
+                                                                             {"email": "them@example.com", "responseStatus": theirs}])
+        got = q.meetings([invite("no", "declined", "accepted"), invite("yes", "accepted", "declined"), invite("maybe", "needsAction", "accepted")], SUN)
+        self.assertEqual([i["id"] for i in got], ["meeting:yes", "meeting:maybe"])
+
+    def test_an_answer_that_is_not_a_list_is_not_pulled_and_an_empty_list_is_zero(self):
+        for pull in (lambda: q.notion('{"results": {}}', SUN), lambda: q.notion("{}", SUN), lambda: q.loops({}, SUN), lambda: q.meetings({}, SUN)):
+            with self.assertRaises((q.NotPulled, KeyError)):
+                pull()
+        self.assertEqual([q.notion('{"results": []}', SUN), q.notion("[]", SUN), q.loops([], SUN), q.meetings([], SUN)], [[], [], [], []])
+
     def test_a_missing_send_ledger_is_not_pulled_and_an_empty_one_is_zero(self):
         with tempfile.TemporaryDirectory() as d:
             with self.assertRaisesRegex(q.NotPulled, "no send ledger"):
