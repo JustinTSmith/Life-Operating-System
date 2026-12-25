@@ -132,8 +132,8 @@ def _safe(d, logs, conf, gog):
 
 
 def _decisions(events):
-    """Draft cards (question cards left out), when each was first sent, declined, edited or gone, and when each
-    waiting draft's latest card was shown. A card whose draft went missing from Gmail's list neither waits nor counts time until it is found again."""
+    """Draft cards (question cards left out), when each was first sent, declined, edited or gone, and each
+    waiting draft's latest card, oldest first. A card whose draft went missing from Gmail's list neither waits nor counts time until it is found again."""
     cards = {e["card"]: e for e in events if e["event"] == "carded" and e["draft"] != QUESTION}
     gone = {c for c, m in send_draft.marks(events).items() if m == "missing"}
     first = {}
@@ -143,7 +143,8 @@ def _decisions(events):
     latest = {e["draft"]: c for c, e in cards.items()}  # waiting is per draft: an older card (e.g. held) was replaced
     last = send_draft.states(events)
     stuck = [c for c in latest.values() if last[c] in ("sending", "unknown")]  # a send that never confirmed: check Sent, no tap can settle it
-    return cards, first, sorted(cards[c]["ts"] for c in latest.values() if c not in first and c not in gone and c not in stuck), len(stuck)
+    waiting = sorted((cards[c] for c in latest.values() if c not in first and c not in gone and c not in stuck), key=lambda e: e["ts"])
+    return cards, first, waiting, len(stuck)
 
 
 def report(events, folder=send_draft.FOLDER):
@@ -159,7 +160,7 @@ def report(events, folder=send_draft.FOLDER):
                     "tapped": sum(e["event"] == "sent" and not e.get("auto") and e["card"] in mine for e in events),
                     "edit_rate": round(len(edited) / len(shown), 3) if shown else None,
                     "median_minutes": round(statistics.median(waits) / 60, 1) if waits else None}
-    return {"kinds": kinds, "undecided": len(waiting), "oldest": str(_day(waiting[0]).date()) if waiting else None, "unconfirmed": stuck}
+    return {"kinds": kinds, "undecided": len(waiting), "oldest": str(_day(waiting[0]["ts"]).date()) if waiting else None, "unconfirmed": stuck}
 
 
 def _day(ts):
@@ -175,7 +176,7 @@ def waiting(events):
     """The morning brief's line, or None when no card waits on him."""
     left = _decisions(events)[2]
     return left and "✍️ %d %s waiting on you; the oldest was shown %s." % (
-        len(left), "draft is" if len(left) == 1 else "drafts are", _shown(str(_day(left[0]).date()))) or None
+        len(left), "draft is" if len(left) == 1 else "drafts are", _shown(str(_day(left[0]["ts"]).date()))) or None
 
 
 def _text(r):
