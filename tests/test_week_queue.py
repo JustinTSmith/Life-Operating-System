@@ -1,0 +1,117 @@
+import json, sys, unittest
+from datetime import date, datetime, timezone
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+import week_queue as q
+
+SUN = datetime(2026, 12, 27, 16, 0, tzinfo=timezone.utc)  # Sunday 09:00 UTC-7
+WED = datetime(2026, 12, 30, 16, 0, tzinfo=timezone.utc)
+
+PAGE = "https://app.example.com/p/%032x"
+ROWS = {"results": [
+    {"Task name": "Send the proposal", "Status": "In progress", "Priority": "High", "Project": json.dumps([PAGE % 9]),
+     "date:Due:start": "2026-12-30", "Acceptance Decision": "Not ready", "url": PAGE % 1, "createdTime": "2026-12-17T16:00:00.000Z"},
+    {"Task name": "Review the cleanup", "Status": "Not started", "Priority": None, "Project": None,
+     "date:Due:start": None, "Acceptance Decision": "Awaiting human acceptance", "url": PAGE % 2, "createdTime": "2026-12-26 16:00:00Z"},  # both forms Notion returns
+]}
+CARD = {"event": "carded", "card": "c1", "draft": "d1", "kind": "reply", "subject": "Re: next steps", "to": "a@example.com",
+        "ts": datetime(2026, 12, 24, 16, 0, tzinfo=timezone.utc).timestamp(), "chat": "1", "desk": "ea", "msg": 1, "fp": "x", "sendable": True, "thread": "t"}
+LOOPS = [{"id": "l1", "description": "file the receipts", "status": "open", "due_date": "2026-12-29", "source_date": "2026-12-07"},
+         {"id": "l2", "description": "old", "status": "done", "due_date": None, "source_date": "2026-11-01"}]
+EVENTS = [{"id": "e1", "summary": "Discovery call", "status": "confirmed", "htmlLink": "https://cal.example.com/e1",
+           "start": {"dateTime": "2026-12-29T10:00:00-07:00"}, "end": {"dateTime": "2026-12-29T10:30:00-07:00"}},
+          {"id": "e2", "summary": "Away", "status": "confirmed", "start": {"date": "2026-12-30"}, "end": {"date": "2026-12-31"}},
+          {"id": "e3", "summary": "Dropped", "status": "cancelled", "start": {"dateTime": "2026-12-31T10:00:00-07:00"}}]
+
+
+def sources(**over):
+    s = {"notion": lambda: q.notion(json.dumps(ROWS), SUN), "send": lambda: q.cards([CARD], SUN),
+         "coach": lambda: q.loops(LOOPS, SUN), "calendar": lambda: q.meetings(EVENTS)}
+    s.update(over)
+    return s
+
+
+def boom():
+    raise OSError("disk says no")
+
+
+class TargetWeek(unittest.TestCase):
+    def test_a_sunday_plans_the_coming_monday_to_sunday(self):
+        self.assertEqual(q.target_week(SUN), (date(2026, 12, 28), date(2027, 1, 3)))
+
+    def test_any_other_day_plans_the_current_week(self):
+        self.assertEqual(q.target_week(WED), (date(2026, 12, 28), date(2027, 1, 3)))
+        late = datetime(2026, 12, 28, 6, 30, tzinfo=timezone.utc)  # still Sunday evening in UTC-7
+        self.assertEqual(q.target_week(late), (date(2026, 12, 28), date(2027, 1, 3)))
+
+
+class Sources(unittest.TestCase):
+    def test_notion_rows_become_tasks_and_approvals(self):
+        task, ok = q.notion(json.dumps(ROWS), SUN)
+        self.assertEqual(task, {"id": "notion:%032x" % 1, "source": "notion", "kind": "task", "title": "Send the proposal",
+                                "project": PAGE % 9, "due": "2026-12-30", "url": PAGE % 1, "age_days": 10})
+        self.assertEqual((ok["kind"], ok["project"], ok["due"], ok["age_days"]), ("approval", None, None, 1))
+
+    def test_notion_accepts_a_bare_list_and_a_project_list(self):
+        rows = [dict(ROWS["results"][0], Project=[PAGE % 9])]
+        self.assertEqual(q.notion(json.dumps(rows), SUN)[0]["project"], PAGE % 9)
+
+    def test_notion_missing_or_refused_is_an_error_not_an_empty_list(self):
+        with self.assertRaisesRegex(q.NotPulled, "no file from today's audit"):
+            q.notion(None, SUN)
+        with self.assertRaisesRegex(q.NotPulled, "query refused"):
+            q.notion(json.dumps({"not_pulled": "query refused"}), SUN)
+        with self.assertRaises(ValueError):
+            q.notion("not json", SUN)
+
+    def test_only_undecided_cards_wait(self):
+        self.assertEqual(q.cards([CARD], SUN), [{"id": "card:c1", "source": "send", "kind": "approval", "title": "Re: next steps",
+                                                 "project": None, "due": None, "url": None, "age_days": 3}])
+        sent = [CARD, {"event": "sent", "card": "c1", "ts": CARD["ts"] + 60}]
+        self.assertEqual(q.cards(sent, SUN), [])
+
+    def test_only_open_loops(self):
+        self.assertEqual(q.loops(LOOPS, SUN), [{"id": "loop:l1", "source": "coach", "kind": "loop", "title": "file the receipts",
+                                                "project": None, "due": "2026-12-29", "url": None, "age_days": 20}])
+
+    def test_meetings_skip_all_day_and_cancelled(self):
+        self.assertEqual(q.meetings(EVENTS), [{"id": "meeting:e1", "source": "calendar", "kind": "prep", "title": "Prep: Discovery call",
+                                               "project": None, "due": "2026-12-29", "url": "https://cal.example.com/e1", "age_days": None}])
+
+
+class Build(unittest.TestCase):
+    def test_merges_every_source_in_due_then_age_order(self):
+        out = q.build(SUN, sources())
+        self.assertEqual(out["week"], {"monday": "2026-12-28", "sunday": "2027-01-03"})
+        self.assertEqual([i["id"] for i in out["items"]],
+                         ["loop:l1", "meeting:e1", "notion:%032x" % 1, "card:c1", "notion:%032x" % 2])  # dated first, then oldest
+        self.assertEqual(out["counts"], {"task": 1, "approval": 2, "prep": 1, "loop": 1})
+        self.assertEqual(out["not_pulled"], [])
+
+    def test_the_same_id_is_listed_once(self):
+        twice = lambda: q.loops(LOOPS + LOOPS, SUN)
+        self.assertEqual(q.build(SUN, sources(coach=twice))["counts"]["loop"], 1)
+
+    def test_each_source_can_fail_alone(self):
+        for name in ("notion", "send", "coach", "calendar"):
+            out = q.build(SUN, sources(**{name: boom}))
+            self.assertEqual(out["not_pulled"], [{"source": name, "reason": "OSError: disk says no"}], name)
+            self.assertEqual(len({i["source"] for i in out["items"]}), 3, name)
+
+    def test_a_source_that_was_not_pulled_is_never_a_zero(self):
+        out = q.build(SUN, sources(notion=lambda: q.notion(None, SUN)))
+        self.assertEqual(q.line(out), "Needs you this week: 1 approval, 1 meeting to prep, 1 open loop. Not pulled: notion.")
+
+    def test_the_line_has_counts_only(self):
+        text = q.line(q.build(SUN, sources()))
+        self.assertEqual(text, "Needs you this week: 1 task, 2 approvals, 1 meeting to prep, 1 open loop.")
+        for private in ("proposal", "next steps", "example.com", "Discovery", "receipts"):
+            self.assertNotIn(private, text)
+
+    def test_an_empty_week_says_so(self):
+        none = {k: (lambda: []) for k in ("notion", "send", "coach", "calendar")}
+        self.assertEqual(q.line(q.build(SUN, none)), "Needs you this week: nothing listed.")
+
+
+if __name__ == "__main__":
+    unittest.main()

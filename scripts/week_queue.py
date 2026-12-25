@@ -1,0 +1,136 @@
+#!/usr/bin/env python3
+"""One list of everything that needs the owner in the week being planned. Read-only, no model call.
+
+Sources: the Notion rows the Sunday calendar audit saved, send cards not yet decided, the coach's open
+loops, and the week's meetings. A source that fails is listed under "not_pulled", never counted as zero.
+
+    python3 scripts/week_queue.py             # write memory/week-queue-<today>.json, print the counts line
+    python3 scripts/week_queue.py --dry-run   # print the list, write nothing
+"""
+import json
+import os
+import subprocess
+import sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import auto_send  # noqa: E402
+from desk_buttons import DESKS, HOME  # noqa: E402
+from desk_mcp import TZ  # noqa: E402
+
+OUT = HOME / ".openclaw/workspace/memory"
+CONFIG = Path(__file__).resolve().parent.parent / "config/week_queue.local.json"  # {"meeting_calendars": ["..."]}, kept out of git
+NOUNS = (("task", "task", "tasks"), ("approval", "approval", "approvals"), ("prep", "meeting to prep", "meetings to prep"),
+         ("loop", "open loop", "open loops"))
+
+
+class NotPulled(Exception):
+    """A source that could not be read; its message is the reason."""
+
+
+def target_week(now):
+    """On a Sunday the coming Monday to Sunday; any other day, the current week (the Sunday review's own rule)."""
+    day = now.astimezone(TZ).date()
+    monday = day + timedelta(days=1) if day.weekday() == 6 else day - timedelta(days=day.weekday())
+    return monday, monday + timedelta(days=6)
+
+
+def _age(then, now):
+    return then and (now.astimezone(TZ).date() - then.astimezone(TZ).date()).days
+
+
+def _item(id, source, kind, title, project=None, due=None, url=None, age_days=None):
+    return {"id": id, "source": source, "kind": kind, "title": title, "project": project, "due": due, "url": url, "age_days": age_days}
+
+
+def notion(text, now):
+    """The rows the audit saved: the query's result, a bare list, or {"not_pulled": reason}."""
+    if text is None:
+        raise NotPulled("no file from today's audit")
+    d = json.loads(text)
+    if isinstance(d, dict) and d.get("not_pulled"):
+        raise NotPulled(str(d["not_pulled"])[:200])
+    out = []
+    for r in d["results"] if isinstance(d, dict) else d:
+        project = r.get("Project")
+        project = json.loads(project) if isinstance(project, str) else project
+        created = r.get("createdTime") and datetime.fromisoformat(r["createdTime"].replace("Z", "+00:00"))
+        out.append(_item("notion:" + r["url"].rstrip("/").rsplit("/", 1)[-1], "notion",
+                         "approval" if r.get("Acceptance Decision") == "Awaiting human acceptance" else "task",
+                         r["Task name"], project[0] if project else None, r.get("date:Due:start"), r["url"], _age(created, now)))
+    return out
+
+
+def cards(events, now):
+    return [_item("card:" + e["card"], "send", "approval", e.get("subject") or "Draft to decide",
+                  age_days=_age(datetime.fromtimestamp(e["ts"], timezone.utc), now)) for e in auto_send._decisions(events)[2]]
+
+
+def loops(items, now):
+    return [_item("loop:" + i["id"], "coach", "loop", i["description"], due=i.get("due_date"),
+                  age_days=_age(i.get("source_date") and datetime.strptime(i["source_date"], "%Y-%m-%d").replace(tzinfo=TZ), now))
+            for i in items if i["status"] not in ("done", "cancelled")]
+
+
+def meetings(events):
+    """One prep item per timed meeting; all-day and cancelled events are left out."""
+    return [_item("meeting:" + e["id"], "calendar", "prep", "Prep: " + e.get("summary", "(no title)"),
+                  due=e["start"]["dateTime"][:10], url=e.get("htmlLink"))
+            for e in events if e.get("status") != "cancelled" and "dateTime" in e.get("start", {})]
+
+
+def build(now, sources):
+    monday, sunday = target_week(now)
+    items, not_pulled = {}, []
+    for name, pull in sources.items():
+        try:
+            for i in pull():
+                items.setdefault(i["id"], i)
+        except (NotPulled, OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as e:
+            reason = str(e) if isinstance(e, NotPulled) else "%s: %s" % (type(e).__name__, str(e)[:200])
+            not_pulled.append({"source": name, "reason": reason})
+    ordered = sorted(items.values(), key=lambda i: (i["due"] is None, i["due"] or "", -(i["age_days"] or 0)))
+    return {"week": {"monday": str(monday), "sunday": str(sunday)}, "generated_at": now.astimezone(TZ).isoformat(timespec="seconds"),
+            "items": ordered, "not_pulled": not_pulled, "counts": {k: sum(i["kind"] == k for i in ordered) for k, _, _ in NOUNS}}
+
+
+def line(queue):
+    """Counts only: this line reaches a group chat."""
+    parts = ["%d %s" % (n, one if n == 1 else many) for k, one, many in NOUNS for n in [queue["counts"][k]] if n]
+    missing = " Not pulled: %s." % ", ".join(p["source"] for p in queue["not_pulled"]) if queue["not_pulled"] else ""
+    return "Needs you this week: %s.%s" % (", ".join(parts) or "nothing listed", missing)
+
+
+def _calendar(now):
+    if not CONFIG.exists():
+        raise NotPulled("no meeting calendars configured")
+    monday, sunday = target_week(now)
+    edge = lambda d: datetime(d.year, d.month, d.day, tzinfo=TZ).isoformat()
+    cals = [x for c in json.loads(CONFIG.read_text())["meeting_calendars"] for x in ("--cal", c)]
+    out = subprocess.run(["gog", "calendar", "events", *cals, "--from", edge(monday), "--to", edge(sunday + timedelta(days=1)),
+                          "--json", "--results-only", "--all-pages"], capture_output=True, text=True, timeout=90, check=True).stdout
+    return meetings(json.loads(out))
+
+
+def _loops(now):
+    out = subprocess.run([str(HOME / ".openclaw/bin/ea-open-loops")], capture_output=True, text=True, timeout=60, check=True).stdout
+    return loops(json.loads(out)["items"], now)
+
+
+def main(dry=False):
+    os.environ["PATH"] = "/opt/homebrew/bin:/usr/local/bin:" + os.environ.get("PATH", "")  # gog, under cron
+    now = datetime.now(timezone.utc)
+    day = now.astimezone(TZ).strftime("%Y-%m-%d")
+    rows = DESKS["ea"]["folder"] / ("week-queue-notion-%s.json" % day)
+    queue = build(now, {"notion": lambda: notion(rows.read_text() if rows.exists() else None, now),
+                        "send": lambda: cards(auto_send.send_draft.load(), now),
+                        "coach": lambda: _loops(now), "calendar": lambda: _calendar(now)})
+    if dry:
+        return json.dumps(queue, indent=1, ensure_ascii=False)
+    (OUT / ("week-queue-%s.json" % day)).write_text(json.dumps(queue, indent=1, ensure_ascii=False))
+    return line(queue)
+
+
+if __name__ == "__main__":
+    print(main("--dry-run" in sys.argv))

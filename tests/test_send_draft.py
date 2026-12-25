@@ -701,7 +701,7 @@ class Missing(Base):
         self.cards()
         self.cards()
         self.assertEqual([e["event"] for e in self.events() if e["event"] in ("missing", "found")], ["missing", "found"])
-        self.assertEqual(auto_send._decisions(self.events())[2], [shown])
+        self.assertEqual([e["ts"] for e in auto_send._decisions(self.events())[2]], [shown])
         del self.gog.drafts["d1"]
         self.cards()
         self.gog.drafts["d1"] = self.kept
