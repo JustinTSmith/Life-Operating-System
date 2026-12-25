@@ -82,9 +82,9 @@ class Merge(unittest.TestCase):
         self.assertIn("Nothing suitable tonight.", t)
         self.assertNotIn("private notes", t)
 
-    def test_monday_looks_for_fridays_overnight_run(self):
+    def test_every_brief_reads_the_night_before_including_sunday_night(self):
         monday = datetime(2026, 12, 21, 14, 1, tzinfo=timezone.utc)
-        self.assertEqual(m.paths(monday)["overnight"].name, "cos-overnight-2026-12-18.md")
+        self.assertEqual(m.paths(monday)["overnight"].name, "cos-overnight-2026-12-20.md")
         self.assertEqual(m.paths(NOW)["overnight"].name, "cos-overnight-2026-12-22.md")
 
     def test_coach_shows_last_check_in_and_only_open_loops(self):
