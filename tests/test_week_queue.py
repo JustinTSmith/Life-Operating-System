@@ -46,6 +46,18 @@ class TargetWeek(unittest.TestCase):
 
 
 class Sources(unittest.TestCase):
+    def test_the_notion_rows_come_from_the_sunday_before_the_planned_week(self):
+        self.assertEqual(q.audit_day(SUN), "2026-12-27")
+        self.assertEqual(q.audit_day(datetime(2026, 12, 30, 20, 0, tzinfo=timezone.utc)), "2026-12-27")
+        self.assertEqual(q.audit_day(datetime(2027, 1, 3, 5, 0, tzinfo=timezone.utc)), "2026-12-27")  # still Saturday in the planning zone
+
+    def test_a_malformed_due_date_fails_its_own_source_only(self):
+        for bad in (20261228, {"start": "2026-12-28"}, "soon"):
+            rows = json.dumps([{"url": "https://example.com/a1", "Task name": "T", "date:Due:start": bad}])
+            out = q.build(SUN, sources(notion=lambda: q.notion(rows, SUN)))
+            self.assertEqual([p["source"] for p in out["not_pulled"]], ["notion"], bad)
+            self.assertEqual({i["source"] for i in out["items"]}, {"send", "coach", "calendar"})
+
     def test_notion_rows_become_tasks_and_approvals(self):
         task, ok = q.notion(json.dumps(ROWS), SUN)
         self.assertEqual(task, {"id": "notion:%032x" % 1, "source": "notion", "kind": "task", "title": "Send the proposal",
@@ -57,7 +69,7 @@ class Sources(unittest.TestCase):
         self.assertEqual(q.notion(json.dumps(rows), SUN)[0]["project"], PAGE % 9)
 
     def test_notion_missing_or_refused_is_an_error_not_an_empty_list(self):
-        with self.assertRaisesRegex(q.NotPulled, "no file from today's audit"):
+        with self.assertRaisesRegex(q.NotPulled, "no file from the Sunday audit"):
             q.notion(None, SUN)
         with self.assertRaisesRegex(q.NotPulled, "query refused"):
             q.notion(json.dumps({"not_pulled": "query refused"}), SUN)

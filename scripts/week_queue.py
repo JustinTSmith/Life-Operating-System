@@ -11,7 +11,7 @@ import json
 import os
 import subprocess
 import sys
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -36,18 +36,25 @@ def target_week(now):
     return monday, monday + timedelta(days=6)
 
 
+def audit_day(now):
+    """The Sunday whose audit saved the Notion rows for the planned week: today on a Sunday, else the one before this week."""
+    return str(target_week(now)[0] - timedelta(days=1))
+
+
 def _age(then, now):
     return then and (now.astimezone(TZ).date() - then.astimezone(TZ).date()).days
 
 
 def _item(id, source, kind, title, project=None, due=None, url=None, age_days=None):
+    if due is not None:
+        date.fromisoformat(due[:10])  # a malformed date fails its source in build(), not the final sort
     return {"id": id, "source": source, "kind": kind, "title": title, "project": project, "due": due, "url": url, "age_days": age_days}
 
 
 def notion(text, now):
     """The rows the audit saved: the query's result, a bare list, or {"not_pulled": reason}."""
     if text is None:
-        raise NotPulled("no file from today's audit")
+        raise NotPulled("no file from the Sunday audit")
     d = json.loads(text)
     if isinstance(d, dict) and d.get("not_pulled"):
         raise NotPulled(str(d["not_pulled"])[:200])
@@ -130,7 +137,7 @@ def main(dry=False):
     os.environ["PATH"] = "/opt/homebrew/bin:/usr/local/bin:" + os.environ.get("PATH", "")  # gog, under cron
     now = datetime.now(timezone.utc)
     day = now.astimezone(TZ).strftime("%Y-%m-%d")
-    rows = DESKS["ea"]["folder"] / ("week-queue-notion-%s.json" % day)
+    rows = DESKS["ea"]["folder"] / ("week-queue-notion-%s.json" % audit_day(now))
     queue = build(now, {"notion": lambda: notion(rows.read_text() if rows.exists() else None, now),
                         "send": lambda: cards(auto_send.send_draft.load(), now),
                         "coach": lambda: _loops(now), "calendar": lambda: _calendar(now)})
