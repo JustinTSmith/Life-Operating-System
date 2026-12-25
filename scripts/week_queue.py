@@ -119,7 +119,7 @@ def loops(items, now):
 
 def meetings(events, now):
     """One prep item per timed meeting not yet over; all-day, cancelled, declined and non-meeting events (focus time) are left out."""
-    out = []
+    out, (monday, sunday) = [], target_week(now)
     for e in _rows(events):
         if e.get("status") == "cancelled":  # may carry no start at all
             continue
@@ -128,7 +128,8 @@ def meetings(events, now):
             e["start"]["date"]  # all-day; a row with neither start form raises and fails the source
         elif (e.get("eventType", "default") == "default"
               and not any(a.get("self") and a.get("responseStatus") == "declined" for a in e.get("attendees") or [])
-              and _when((e.get("end") or {}).get("dateTime") or start) > now):
+              and _when((e.get("end") or {}).get("dateTime") or start) > now
+              and monday <= _when(start).astimezone(TZ).date() <= sunday):  # the calendar also returns one that only ends in the week
             out.append(_item("meeting:" + e["id"], "calendar", "prep", "Prep: " + e.get("summary", "(no title)"),
                              due=str(_when(start).astimezone(TZ).date()), url=e.get("htmlLink")))
     return out
@@ -144,7 +145,7 @@ def build(now, sources):
         except Exception as e:  # whatever goes wrong in a source fails that source, not the queue
             reason = str(e) if isinstance(e, NotPulled) else "%s: %s" % (type(e).__name__, str(e)[:200])
             not_pulled.append({"source": name, "reason": reason})
-    ordered = sorted(items.values(), key=lambda i: (i["due"] is None, i["due"] or "", -(i["age_days"] or 0)))
+    ordered = sorted(items.values(), key=lambda i: (i["due"] is None, (i["due"] or "")[:10], -(i["age_days"] or 0)))
     return {"week": {"monday": str(monday), "sunday": str(sunday)}, "generated_at": now.astimezone(TZ).isoformat(timespec="seconds"),
             "items": ordered, "not_pulled": not_pulled, "counts": {k: sum(i["kind"] == k for i in ordered) for k, _, _ in NOUNS}}
 

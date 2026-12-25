@@ -127,6 +127,12 @@ class Sources(unittest.TestCase):
         got = q.meetings([typed("focusTime"), typed("outOfOffice"), typed("workingLocation"), typed("default")], SUN)
         self.assertEqual([i["id"] for i in got], ["meeting:default"])
 
+    def test_a_meeting_that_starts_outside_the_planned_week_is_left_out(self):
+        on = lambda id, start, end: {"id": id, "start": {"dateTime": start}, "end": {"dateTime": end}}
+        got = q.meetings([on("sunday-night", "2026-12-27T23:00:00-07:00", "2026-12-28T01:00:00-07:00"), on("monday", "2026-12-28T09:00:00-07:00", "2026-12-28T10:00:00-07:00"),
+                          on("next-monday", "2027-01-04T09:00:00-07:00", "2027-01-04T10:00:00-07:00")], SUN)
+        self.assertEqual([i["id"] for i in got], ["meeting:monday"])
+
     def test_a_cancelled_event_with_no_start_does_not_cost_the_other_meetings(self):
         self.assertEqual([i["id"] for i in q.meetings([{"id": "gone", "status": "cancelled"}, EVENTS[0]], SUN)], ["meeting:e1"])
 
@@ -176,6 +182,11 @@ class Build(unittest.TestCase):
                          ["loop:l1", "meeting:e1", "notion:%032x" % 1, "card:c1", "notion:%032x" % 2])  # dated first, then oldest
         self.assertEqual(out["counts"], {"task": 1, "approval": 2, "prep": 1, "loop": 1})
         self.assertEqual(out["not_pulled"], [])
+
+    def test_a_time_on_the_due_date_does_not_jump_the_age_order(self):
+        timed = [dict(LOOPS[0], id="old", due_date="2026-12-29T09:00:00-07:00", source_date="2026-11-01"), dict(LOOPS[0], id="new", due_date="2026-12-29", source_date="2026-12-26")]
+        out = q.build(SUN, {"coach": lambda: q.loops(timed, SUN)})
+        self.assertEqual([i["id"] for i in out["items"]], ["loop:old", "loop:new"])
 
     def test_the_same_id_is_listed_once(self):
         twice = lambda: q.loops(LOOPS + LOOPS, SUN)
