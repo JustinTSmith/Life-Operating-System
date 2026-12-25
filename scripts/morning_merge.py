@@ -35,7 +35,7 @@ GAP = "\u2800"  # a blank-looking line: plain extra newlines get collapsed on th
 def paths(now):
     today = now.astimezone(TZ)
     day = today.strftime("%Y-%m-%d")
-    last_run = (today - timedelta(days=3 if today.weekday() == 0 else 1)).strftime("%Y-%m-%d")  # weeknights only
+    last_run = (today - timedelta(days=1)).strftime("%Y-%m-%d")  # the run is Sunday to Thursday nights, the brief Monday to Friday
     return {"overnight": DESKS["cos"]["folder"] / ("cos-overnight-%s.md" % last_run), "life": HOME / ".gbrain/briefing-run.log",
             "send": auto_send.send_draft.FOLDER / "ledger.jsonl",
             **{a: DESKS[a]["folder"] / ("%s-brief-%s.md" % (a, day)) for a in ("ea", "cos")}}
