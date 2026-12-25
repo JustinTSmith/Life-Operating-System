@@ -92,6 +92,8 @@ class Sources(unittest.TestCase):
         self.assertEqual(len(q.loops([dict(LOOPS[0], due_date="2027-01-10T09:00:00-07:00")], SUN)), 1)  # a time on the last day still counts
         with self.assertRaises(ValueError):  # not a date: the source fails, the loop is not quietly dropped
             q.loops([dict(LOOPS[0], due_date="soon")], SUN)
+        with self.assertRaises(ValueError):
+            q.loops([dict(LOOPS[0], type="deferred", due_date="soon")], SUN)
 
     def test_a_meeting_is_dated_in_the_planning_zone(self):
         late = [{"id": "e4", "summary": "Late call", "start": {"dateTime": "2026-12-30T02:00:00Z"}}]
@@ -124,6 +126,11 @@ class Sources(unittest.TestCase):
         typed = lambda t: dict(EVENTS[0], id=t, eventType=t)
         got = q.meetings([typed("focusTime"), typed("outOfOffice"), typed("workingLocation"), typed("default")], SUN)
         self.assertEqual([i["id"] for i in got], ["meeting:default"])
+
+    def test_a_calendar_row_with_no_start_is_not_pulled(self):
+        for bad in ([{}], [{"id": "x", "start": {}}]):
+            with self.assertRaises(KeyError):
+                q.meetings(bad, SUN)
 
     def test_a_declined_invitation_needs_no_prep(self):
         invite = lambda id, mine, theirs: dict(EVENTS[0], id=id, attendees=[{"email": "me@example.com", "self": True, "responseStatus": mine},

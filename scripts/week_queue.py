@@ -105,19 +105,25 @@ def loops(items, now):
     """Open loops as the coach lists them (a deferred one sleeps until its date), except one due more than 14 days out."""
     today = str(now.astimezone(TZ).date())
     horizon = str(now.astimezone(TZ).date() + timedelta(days=14))
-    open_ = [_item("loop:" + i["id"], "coach", "loop", i["description"], due=i.get("due_date") or None,
-                   age_days=_age(i.get("source_date") and datetime.strptime(i["source_date"], "%Y-%m-%d").replace(tzinfo=TZ), now))
-             for i in _rows(items) if i["status"] in LIVE and not (i.get("type") == "deferred" and (i.get("due_date") or "9")[:10] > today)]
-    return [i for i in open_ if not i["due"] or i["due"][:10] <= horizon]
+    live = [(i.get("type"), _item("loop:" + i["id"], "coach", "loop", i["description"], due=i.get("due_date") or None,  # _item checks the date first
+                                  age_days=_age(i.get("source_date") and datetime.strptime(i["source_date"], "%Y-%m-%d").replace(tzinfo=TZ), now)))
+            for i in _rows(items) if i["status"] in LIVE]
+    return [i for kind, i in live if not (kind == "deferred" and (i["due"] or "9")[:10] > today) and (not i["due"] or i["due"][:10] <= horizon)]
 
 
 def meetings(events, now):
     """One prep item per timed meeting not yet over; all-day, cancelled, declined and non-meeting events (focus time) are left out."""
-    return [_item("meeting:" + e["id"], "calendar", "prep", "Prep: " + e.get("summary", "(no title)"),
-                  due=str(_when(e["start"]["dateTime"]).astimezone(TZ).date()), url=e.get("htmlLink"))
-            for e in _rows(events) if e.get("status") != "cancelled" and "dateTime" in e.get("start", {}) and e.get("eventType", "default") == "default"
-            and not any(a.get("self") and a.get("responseStatus") == "declined" for a in e.get("attendees") or [])
-            and _when((e.get("end") or {}).get("dateTime") or e["start"]["dateTime"]) > now]
+    out = []
+    for e in _rows(events):
+        start = e["start"].get("dateTime")
+        if not start:
+            e["start"]["date"]  # all-day; a row with neither start form raises and fails the source
+        elif (e.get("status") != "cancelled" and e.get("eventType", "default") == "default"
+              and not any(a.get("self") and a.get("responseStatus") == "declined" for a in e.get("attendees") or [])
+              and _when((e.get("end") or {}).get("dateTime") or start) > now):
+            out.append(_item("meeting:" + e["id"], "calendar", "prep", "Prep: " + e.get("summary", "(no title)"),
+                             due=str(_when(start).astimezone(TZ).date()), url=e.get("htmlLink")))
+    return out
 
 
 def build(now, sources):
