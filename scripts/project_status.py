@@ -50,7 +50,7 @@ def status(projects, tasks):
     totals = {}
     for r in _results(tasks):
         links = r["Project"]
-        for link in json.loads(links) if isinstance(links, str) else links:
+        for link in _rows(json.loads(links) if isinstance(links, str) else links):
             totals.setdefault(_id(link), []).append(r)
     out = []
     for p in _results(projects):
@@ -99,8 +99,11 @@ def _gbrain(text, day):
 def _email(text, day):
     to = json.loads(CONFIG.read_text()).get("project_status_email") if CONFIG.exists() else None
     mark = OUT / ("project-status-%s.emailed" % day)
-    if to and not mark.exists():  # the review job retries; one email per audit
-        mark.touch()  # claimed first: a marker that cannot be saved must stop the send, or every retry repeats it
+    if to:
+        try:
+            mark.touch(exist_ok=False)  # claimed before sending: one email per audit, however often the review retries
+        except FileExistsError:
+            return
         try:
             subprocess.run(["gog", "gmail", "send", "--to", to, "--subject", "Project status, week to " + day, "--body", text.replace("**", ""), "--no-input"],
                            capture_output=True, text=True, timeout=90, check=True)

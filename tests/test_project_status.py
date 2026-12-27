@@ -61,6 +61,10 @@ class Status(unittest.TestCase):
         with self.assertRaises(p.NotPulled):
             p.status(projects("A"), tasks(row(1, Project='["https://www.example.com/alpha"]')))
 
+    def test_a_malformed_relation_is_an_error_not_a_lost_task(self):
+        with self.assertRaises(p.NotPulled):
+            p.status(projects("A"), tasks(row(1, overdue=1, Project="{}")))
+
     def test_a_task_with_no_title_still_counts(self):
         [l] = lines(["A"], row(1, open=2, done=1, needs=1))
         self.assertEqual(l, "✅ **A:** on track. Moved: (untitled). Next: none set. Needs you: 1, first (untitled).")
