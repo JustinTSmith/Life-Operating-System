@@ -49,7 +49,7 @@ def status(projects, tasks):
     """The saved projects joined to the task totals; the totals come as one row per set of projects a task belongs to."""
     totals = {}
     for r in _results(tasks):
-        links = r["Project"]
+        links = r["Project"] or []
         for link in _rows(json.loads(links) if isinstance(links, str) else links):
             totals.setdefault(_id(link), []).append(r)
     out = []
@@ -122,7 +122,7 @@ def main(dry=False):
         items = status(read("week-projects"), read("week-project-tasks"))
     except Exception as e:  # unreadable data is "not pulled", never "quiet"
         return "📁 **Projects:** not pulled: %s" % (e if isinstance(e, NotPulled) else type(e).__name__)
-    full = render(items, full=True)
+    card, full = render(items), render(items, full=True)  # both before any copy goes out
     if dry:
         return full
     failed = []
@@ -131,7 +131,7 @@ def main(dry=False):
             copy(full, day)
         except Exception:  # a copy never costs him the section itself
             failed.append(name)
-    return render(items) + ("\n\nCopy not saved: %s." % ", ".join(failed) if failed else "")
+    return card + ("\n\nCopy not saved: %s." % ", ".join(failed) if failed else "")
 
 
 if __name__ == "__main__":
