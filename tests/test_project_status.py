@@ -29,18 +29,18 @@ def lines(names, *rows):
 class Status(unittest.TestCase):
     def test_an_overdue_task_makes_a_project_stuck_even_if_something_was_finished(self):
         [l] = lines(["Alpha"], row(1, open=3, overdue=1, done=1, last_done="2026-12-22|Ship it", next="1|2026-12-20|Call back"))
-        self.assertEqual(l, "🔴 **Alpha:** stuck, 1 overdue. Moved: Ship it. Next: Call back. Needs you: nothing listed.")
+        self.assertEqual(l, "🔴 **Alpha:** stuck, 1 overdue. Moved: Ship it. Next: Call back.")
 
     def test_every_open_task_blocked_is_stuck_but_some_blocked_is_not(self):
         self.assertTrue(lines(["A"], row(1, open=2, blocked=2))[0].startswith("🔴 **A:** stuck, 2 of 2 open tasks blocked."))
-        self.assertTrue(lines(["A"], row(1, open=3, blocked=2))[0].startswith("💤 **A:** quiet."))
+        self.assertTrue(lines(["A"], row(1, open=3, blocked=2))[0].startswith("💤 **A:** quiet, nothing finished."))
 
     def test_a_finished_task_is_on_track_and_the_count_shows_when_there_were_more(self):
         [l] = lines(["A"], row(1, open=4, done=3, last_done="2026-12-22|Ship it", next="2|9999-12-31|Then this", needs=2, need="1|Approve it"))
         self.assertEqual(l, "✅ **A:** on track. Moved: 3 finished, latest Ship it. Next: Then this. Needs you: 2, first Approve it.")
 
     def test_a_project_with_no_tasks_says_so(self):
-        self.assertEqual(lines(["A"]), ["💤 **A:** quiet, no open tasks in Notion. Moved: nothing finished. Next: none set. Needs you: nothing listed."])
+        self.assertEqual(lines(["A"]), ["💤 **A:** quiet, no open tasks in Notion."])
 
     def test_only_listed_projects_appear_once_each_stuck_first(self):
         out = lines(["Quiet", "Stuck", "Good"], row(1, open=1), row(2, open=1, overdue=1), row(3, open=1, done=1, last_done="2026-12-22|x"), row(99, open=5, overdue=5))
@@ -54,8 +54,19 @@ class Status(unittest.TestCase):
         self.assertIn("Next: this | that.", lines(["A"], row(1, open=1, next="1|9999-12-31|this | that"))[0])
 
     def test_ids_match_whether_or_not_the_link_has_dashes_or_a_query(self):
-        url = "https://www.example.com/00000000-0000-0000-0000-000000000001?pvs=4"
-        self.assertEqual(p.status(projects("A"), tasks(row(1, open=1, Project=json.dumps([url]))))[0]["open"], 1)
+        for tail in ("00000000-0000-0000-0000-000000000001?pvs=4", "Alpha-beta-00000000000000000000000000000001", "00000000000000000000000000000001/"):
+            self.assertEqual(p.status(projects("A"), tasks(row(1, open=1, Project=json.dumps(["https://www.example.com/" + tail]))))[0]["open"], 1, tail)
+
+    def test_a_link_without_an_id_is_an_error_not_a_lost_task(self):
+        with self.assertRaises(p.NotPulled):
+            p.status(projects("A"), tasks(row(1, Project='["https://www.example.com/alpha"]')))
+
+    def test_a_task_with_no_title_still_counts(self):
+        [l] = lines(["A"], row(1, open=2, done=1, needs=1))
+        self.assertEqual(l, "✅ **A:** on track. Moved: (untitled). Next: none set. Needs you: 1, first (untitled).")
+
+    def test_a_shortened_name_does_not_end_in_a_doubled_stop(self):
+        self.assertNotIn("….", lines(["A"], row(1, open=1, next="1|9999-12-31|" + "t" * 90, needs=1, need="1|" + "u" * 90))[0])
 
     def test_the_card_shortens_long_names_and_the_full_copy_does_not(self):
         got = p.status(projects("N" * 90), tasks(row(1, open=1, next="1|9999-12-31|" + "t" * 90)))
@@ -124,6 +135,14 @@ class Main(unittest.TestCase):
         out = p.main()
         self.assertIn("Alpha", out)
         self.assertIn("Copy not saved: Claude, email.", out)
+
+    def test_an_unwritable_folder_is_named_and_the_other_copies_still_go(self):
+        self.files()
+        with mock.patch.object(p, "OUT", self.dir / "missing"):
+            out = p.main()
+        self.assertIn("Alpha", out)
+        self.assertIn("Copy not saved: file.", out)
+        self.assertEqual(self.tools(), ["gbrain"])
 
     def test_dry_run_changes_nothing(self):
         self.files()

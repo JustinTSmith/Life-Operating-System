@@ -10,6 +10,7 @@ Email is off until config/week_queue.local.json holds "project_status_email".
 """
 import json
 import os
+import re
 import subprocess
 import sys
 from datetime import datetime, timezone
@@ -38,7 +39,11 @@ def _results(text):
 
 
 def _id(url):
-    return url.split("?")[0].rstrip("/").rsplit("/", 1)[-1].replace("-", "")
+    """The page id that ends a Notion link, with or without a title in front of it or dashes in it."""
+    found = re.search(r"[0-9a-f]{32}$", url.split("?")[0].rstrip("/").replace("-", ""))
+    if not found:
+        raise NotPulled("a Notion link without a page id")
+    return found.group()
 
 
 def status(projects, tasks):
@@ -63,19 +68,27 @@ def status(projects, tasks):
 def render(items, full=False):
     if not items:
         return "📁 **Projects:** none in progress"
-    cut = lambda text, n: text if full or len(text) <= n else text[:n - 1].rstrip() + "…"
+    cut = lambda text, n: "(untitled)" if not text else text if full or len(text) <= n else text[:n - 1].rstrip() + "…"
     out = ["📁 **Projects** · %d in progress" % len(items)]
     for s in items:
         if s["mark"] == "🔴":
-            state = "stuck, " + ("%d overdue" % s["overdue"] if s["overdue"] else "%d of %d open tasks blocked" % (s["blocked"], s["open"]))
+            parts = ["stuck, " + ("%d overdue" % s["overdue"] if s["overdue"] else "%d of %d open tasks blocked" % (s["blocked"], s["open"]))]
         else:
-            state = "on track" if s["mark"] == "✅" else "quiet" if s["open"] else "quiet, no open tasks in Notion"
-        moved = cut(s["last_done"], 60) if s["done"] else "nothing finished"
-        out.append("%s **%s:** %s. Moved: %s. Next: %s. Needs you: %s." % (
-            s["mark"], cut(s["name"], 45), state, "%d finished, latest %s" % (s["done"], moved) if s["done"] > 1 else moved,
-            cut(s["next"], 60) if s["next"] else "none set",
-            "%d, first %s" % (s["needs"], cut(s["need"], 60)) if s["needs"] else "nothing listed"))
+            parts = ["on track" if s["done"] else "quiet, " + ("nothing finished" if s["open"] else "no open tasks in Notion")]
+        if s["done"]:
+            parts.append("Moved: " + ("%d finished, latest " % s["done"] if s["done"] > 1 else "") + cut(s["last_done"], 60))
+        elif s["mark"] == "🔴":
+            parts.append("Moved: nothing finished")
+        if s["open"]:
+            parts.append("Next: " + (cut(s["next"], 60) if s["next"] else "none set"))
+        if s["needs"]:
+            parts.append("Needs you: %d, first %s" % (s["needs"], cut(s["need"], 60)))
+        out.append("%s **%s:** %s" % (s["mark"], cut(s["name"], 45), " ".join(p if p.endswith("…") else p + "." for p in parts)))
     return "\n\n".join(out)
+
+
+def _file(text, day):
+    (OUT / ("project-status-%s.md" % day)).write_text(text + "\n")
 
 
 def _gbrain(text, day):
@@ -105,9 +118,8 @@ def main(dry=False):
     full = render(items, full=True)
     if dry:
         return full
-    (OUT / ("project-status-%s.md" % day)).write_text(full + "\n")
     failed = []
-    for name, copy in (("Claude", _gbrain), ("email", _email)):
+    for name, copy in (("file", _file), ("Claude", _gbrain), ("email", _email)):
         try:
             copy(full, day)
         except Exception:  # a copy never costs him the section itself
