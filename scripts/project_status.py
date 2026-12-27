@@ -18,7 +18,6 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from desk_buttons import DESKS  # noqa: E402
-from desk_mcp import TZ  # noqa: E402
 from week_queue import CONFIG, NOTION_LIMIT, OUT, NotPulled, _rows, audit_day  # noqa: E402
 
 PAGE = "goals/project-status"
@@ -100,17 +99,22 @@ def _gbrain(text, day):
 def _email(text, day):
     to = json.loads(CONFIG.read_text()).get("project_status_email") if CONFIG.exists() else None
     mark = OUT / ("project-status-%s.emailed" % day)
-    if to and not mark.exists():  # the review job retries; one email a day
-        subprocess.run(["gog", "gmail", "send", "--to", to, "--subject", "Project status, week to " + day, "--body", text.replace("**", ""), "--no-input"],
-                       capture_output=True, text=True, timeout=90, check=True)
-        mark.touch()
+    if to and not mark.exists():  # the review job retries; one email per audit
+        mark.touch()  # claimed first: a marker that cannot be saved must stop the send, or every retry repeats it
+        try:
+            subprocess.run(["gog", "gmail", "send", "--to", to, "--subject", "Project status, week to " + day, "--body", text.replace("**", ""), "--no-input"],
+                           capture_output=True, text=True, timeout=90, check=True)
+        except subprocess.TimeoutExpired:  # it may have gone out, so keep the claim
+            raise
+        except Exception:
+            mark.unlink()
+            raise
 
 
 def main(dry=False):
     os.environ["PATH"] = str(Path.home() / ".bun/bin") + ":/opt/homebrew/bin:/usr/local/bin:" + os.environ.get("PATH", "")  # gbrain and gog, under cron
-    now = datetime.now(timezone.utc)
-    day, saved = now.astimezone(TZ).strftime("%Y-%m-%d"), audit_day(now)
-    read = lambda name: (lambda f: f.read_text() if f.exists() else None)(DESKS["ea"]["folder"] / ("%s-notion-%s.json" % (name, saved)))
+    day = audit_day(datetime.now(timezone.utc))  # the audit's Sunday, even when the review runs later in the week
+    read = lambda name: (lambda f: f.read_text() if f.exists() else None)(DESKS["ea"]["folder"] / ("%s-notion-%s.json" % (name, day)))
     try:
         items = status(read("week-projects"), read("week-project-tasks"))
     except Exception as e:  # unreadable data is "not pulled", never "quiet"

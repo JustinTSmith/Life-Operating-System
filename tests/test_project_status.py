@@ -144,6 +144,35 @@ class Main(unittest.TestCase):
         self.assertIn("Copy not saved: file.", out)
         self.assertEqual(self.tools(), ["gbrain"])
 
+    def test_no_email_when_the_once_only_marker_cannot_be_saved(self):
+        self.files()
+        (self.dir / "c.json").write_text('{"project_status_email": "me@example.com"}')
+        with mock.patch.object(p, "OUT", self.dir / "missing"):
+            self.assertIn("Copy not saved: file, email.", p.main())
+        self.assertEqual(self.tools(), ["gbrain"])
+
+    def test_a_failed_email_is_tried_again_but_one_that_timed_out_is_not(self):
+        self.files()
+        (self.dir / "c.json").write_text('{"project_status_email": "me@example.com"}')
+        self.fail = {"gog"}
+        p.main()
+        self.fail = set()
+        p.main()
+        self.assertEqual(self.tools().count("gog"), 1)
+        next(self.dir.glob("*.emailed")).unlink()
+        with mock.patch.object(p.subprocess, "run", side_effect=p.subprocess.TimeoutExpired("gog", 90)):
+            p.main()
+        p.main()
+        self.assertEqual(self.tools().count("gog"), 1)
+
+    def test_copies_carry_the_date_of_the_audit_not_of_the_run(self):
+        self.files()
+        with mock.patch.object(p, "audit_day", return_value="2026-12-20"):
+            for n in ("week-projects", "week-project-tasks"):
+                (self.dir / (n + "-notion-%s.json" % self.day)).rename(self.dir / (n + "-notion-2026-12-20.json"))
+            p.main()
+        self.assertTrue((self.dir / "project-status-2026-12-20.md").exists())
+
     def test_dry_run_changes_nothing(self):
         self.files()
         before = sorted(self.dir.iterdir())
