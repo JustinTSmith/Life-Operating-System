@@ -145,22 +145,59 @@ class Merge(unittest.TestCase):
 
     def send_all(self, broken=()):
         sent = []
-        def buttons(stem, split):
+        def buttons(stem, split, desk, send):
             if stem in broken:
                 raise SystemExit("send failed")
             sent.append((stem, split))
+            self.posted.append((stem, desk["chat"], send))
             return "sent"
-        old = m.build, m.send_message, m.buttons, m.chat_for
+        self.posted = []
+        old = m.build, m.send_message, m.buttons, m.chat_for, m.paths
         m.build = lambda files, now: ("the brief", [])
-        m.send_message = lambda chat, text, pres, silent: sent.append(text)
-        m.buttons, m.chat_for = buttons, lambda a: "chat"
+        m.send_message = lambda chat, text, pres, silent=True: sent.append(text)
+        m.buttons, m.chat_for, m.paths = buttons, lambda a: a + "-chat", lambda now: self.p
         try:
             m.main()
         except SystemExit as e:
             sent.append("exit: %s" % e)
         finally:
-            m.build, m.send_message, m.buttons, m.chat_for = old
+            m.build, m.send_message, m.buttons, m.chat_for, m.paths = old
         return sent
+
+    def test_both_desks_buttons_go_to_the_one_brief_chat(self):
+        self.send_all()
+        self.assertEqual([(s, c) for s, c, _ in self.posted], [("ea-brief", "ea-chat"), ("cos-brief", "ea-chat")])
+
+    def test_button_labels_carry_the_items_code(self):
+        sent = self.send_all()
+        send = dict((s, f) for s, _, f in self.posted)
+        one = lambda key: {"blocks": [{"type": "buttons", "buttons": [{"label": "Do this", "value": "do " + key}]}]}
+        send["cos-brief"]("ea-chat", "1. Read the memo", one("cos-brief-2026-12-23#overnight-2"))
+        send["ea-brief"]("ea-chat", "1. Pick a pool", one("ea-brief-2026-12-23#decisions-1"))
+        send["ea-brief"]("ea-chat", "Tap to act on this morning's EA brief:", {"blocks": []})
+        self.assertEqual(sent[-3:], ["C2. Read the memo", "E1. Pick a pool", "Tap to act on this morning's EA brief:"])
+
+    def test_the_code_map_is_saved_for_the_agent_that_answers(self):
+        self.send_all()
+        saved = json.loads(next(self.p["ea"].parent.glob("brief-codes-*.json")).read_text())  # named for the day it runs
+        self.assertEqual(saved, {"E1": "ea-brief-2026-12-23#decisions-1", "C1": "cos-brief-2026-12-23#today-1",
+                                 "C2": "cos-brief-2026-12-23#overnight-2"})
+
+    def test_every_item_has_a_code_unique_across_desks(self):
+        self.p["ea"].write_text("**🎯 Decisions**\n1 - Pick a pool\n\n**🔁 Open loops**\n1 - Chase Sam\n---\nnotes\n1 - not an item")
+        t, _ = m.build(self.p, NOW, lambda now: COACH)
+        for line in ("E1 - Pick a pool", "E2 - Chase Sam", "C1 - Call the client", "C2 - Memo written"):
+            self.assertIn("\n" + line, t)
+        self.assertNotRegex(t, r"(?m)^\d+ - ")
+        self.assertEqual(m.coded(self.p["ea"].read_text(), "ea-brief-2026-12-23", "E")[1],
+                         {"E1": "ea-brief-2026-12-23#decisions-1", "E2": "ea-brief-2026-12-23#open-loops-1"})
+
+    def test_reply_hints_use_the_code_and_point_here(self):
+        self.p["cos"].write_text(COS.replace("1 - Call the client", '1 - Call the client (reply "do 1")'))
+        t, _ = m.build(self.p, NOW, lambda now: COACH)
+        self.assertIn('(reply "do C1")', t)
+        self.assertIn("tap or reply here", t)
+        self.assertNotIn("Chief of Staff chat", t)
 
     def test_buttons_follow_the_brief_one_message_each(self):
         self.assertEqual(self.send_all(), ["the brief", ("ea-brief", True), ("cos-brief", True)])
