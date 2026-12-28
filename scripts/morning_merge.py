@@ -2,8 +2,10 @@
 """One morning message: LifeOS, overnight work, Executive Assistant, Chief of Staff and coach, each under its own heading.
 
 The three runs still write their own output (replies, buttons and the gbrain ingest read it); only
-their separate Telegram posts are off. Each desk's "Do this" buttons follow the brief, in that desk's
-own chat, because a tap is answered by the agent in the chat it lands in. No model call here.
+their separate Telegram posts are off. Every numbered item gets a code that is unique across desks
+(E1 for the EA, C4 for the Chief of Staff), and both desks' "Do this" buttons follow the brief in the
+brief's own chat, so there is one place to reply (Justin, 2026-12-28). The agent in that chat reads
+brief-codes-<day>.json to turn a code back into the item's key. No model call here.
 
     python3 scripts/morning_merge.py             # wait for all three (up to WAIT), then send
     python3 scripts/morning_merge.py --dry-run   # print now
@@ -20,7 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import auto_send  # noqa: E402
 from daily_log_bridge import fetch, local_day, row_for  # noqa: E402
 from desk_buttons import DESKS, HOME, chat_for, run as buttons, send_message  # noqa: E402
-from desk_mcp import TZ  # noqa: E402
+from desk_mcp import HEADER, NUMBERED, TZ, slug  # noqa: E402
 
 WAIT = 20 * 60
 QUIET = 3  # missed mornings before the brief says so
@@ -29,6 +31,7 @@ HEADS = (("life", "⚡ LIFEOS"), ("overnight", "🌙 OVERNIGHT"), ("ea", "📬 E
          ("cos", "🧭 CHIEF OF STAFF"), ("coach", "🤝 ACCOUNTABILITY COACH"))
 HEADING = re.compile(r"\*\*[^\w\s*]|[^\w\s•*]+ \*\*")  # "**🔥 Today**" or "💪 **TRAINING**", not "• **2:00 PM** …"
 OVERNIGHT = re.compile(r"^\*\*🌙 Overnight\*\*[^\n]*\n(.*?)(?=^\*\*|^Agents:|^Not checked:|\Z)", re.M | re.S)
+CODES = (("ea", "E"), ("cos", "C"))
 GAP = "\u2800"  # a blank-looking line: plain extra newlines get collapsed on the way to Telegram
 
 
@@ -39,6 +42,33 @@ def paths(now):
     return {"overnight": DESKS["cos"]["folder"] / ("cos-overnight-%s.md" % last_run), "life": HOME / ".gbrain/briefing-run.log",
             "send": auto_send.send_draft.FOLDER / "ledger.jsonl",
             **{a: DESKS[a]["folder"] / ("%s-brief-%s.md" % (a, day)) for a in ("ea", "cos")}}
+
+
+def coded(text, name, letter):
+    """The archive with each numbered item's number replaced by its code, and {code: item key}.
+    The EA restarts its numbers in every section, so its codes count on; the Chief of Staff's numbers
+    already run through the whole brief (its own replies and ledger use them), so they are kept."""
+    head, sep, notes = text.partition("\n---\n")
+    out, keys, sec = [], {}, None
+    for line in head.split("\n"):
+        if h := HEADER.match(line.strip()):
+            sec = slug(h.group(1))
+        elif sec and (m := NUMBERED.match(line.strip())):
+            code = "%s%d" % (letter, int(m.group(1)) if letter == "C" else len(keys) + 1)
+            keys[code] = "%s#%s-%s" % (name, sec, int(m.group(1)))
+            line = re.sub(r'"do \d+"', '"do %s"' % code, line.replace(m.group(1), code, 1))  # the hint names this item
+        out.append(line)
+    return "\n".join(out) + sep + notes, keys
+
+
+def labelled(letter, keys, send):
+    """A sender that puts the item's code on its button line ("1. Read the memo" -> "C2. Read the memo")."""
+    codes = {key: code for code, key in keys.items()}
+    def post(chat, text, presentation, **kw):
+        values = [b["value"] for block in presentation.get("blocks") or [] for b in block["buttons"]]
+        code = len(values) == 1 and codes.get(values[0][3:])
+        return send(chat, re.sub(r"^\d+\.", code + ".", text) if code else text, presentation, **kw)
+    return post
 
 
 def life(log, day):
@@ -137,6 +167,9 @@ def drafts_waiting(ledger):
 def build(files, now, coach_data=coach_data):
     day, parts, missing = now.astimezone(TZ).strftime("%Y-%m-%d"), [], []
     text = {k: f.read_text() if f.exists() else None for k, f in files.items()}
+    for k, letter in CODES:
+        if text[k]:
+            text[k] = coded(text[k], files[k].stem, letter)[0]
     cos = desk(text["cos"] or "")
     try:
         records = coach_data(now)
@@ -149,7 +182,7 @@ def build(files, now, coach_data=coach_data):
         elif k == "overnight":
             body = overnight(cos, text[k])
         elif k == "cos":
-            body = cos and OVERNIGHT.sub("", cos).strip() + "\nTo act on these, tap or reply in the Chief of Staff chat."
+            body = cos and OVERNIGHT.sub("", cos).strip() + "\nTo act on these, tap or reply here."
         else:
             body = life(text[k] or "", day) if k == "life" else desk(text[k] or "")
         if not body:
@@ -173,11 +206,17 @@ def main(dry=False):
         time.sleep(30)
     if dry:
         return text
-    send_message(chat_for("ea"), text, {}, silent=False)
+    chat, files = chat_for("ea"), paths(now)
+    keys = {k: coded(files[k].read_text(), files[k].stem, letter)[1] if files[k].exists() else {} for k, letter in CODES}
+    saved = files["ea"].parent / ("brief-codes-%s.json" % now.astimezone(TZ).strftime("%Y-%m-%d"))
+    saved.with_suffix(".tmp").write_text(json.dumps({**keys["ea"], **keys["cos"]}, indent=1))
+    saved.with_suffix(".tmp").replace(saved)  # before the brief: a reply can arrive while the buttons are still posting
+    send_message(chat, text, {}, silent=False)
     failed = []
-    for stem in ("ea-brief", "cos-brief"):
+    for k, letter in CODES:
+        stem = k + "-brief"
         try:
-            buttons(stem, split=True)
+            buttons(stem, split=True, desk=dict(DESKS[k], chat=chat), send=labelled(letter, keys[k], send_message))
         except (SystemExit, OSError, ValueError, subprocess.SubprocessError) as e:
             failed.append("%s buttons failed: %s" % (stem, e))
     if failed:
