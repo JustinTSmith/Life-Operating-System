@@ -154,7 +154,7 @@ class Merge(unittest.TestCase):
         self.posted = []
         old = m.build, m.send_message, m.buttons, m.chat_for, m.paths
         m.build = lambda files, now: ("the brief", [])
-        m.send_message = lambda chat, text, pres, silent=True: sent.append(text)
+        m.send_message = lambda chat, text, pres, silent=True: sent.append(text) or setattr(self, "map_first", any(self.p["ea"].parent.glob("brief-codes-*.json")))
         m.buttons, m.chat_for, m.paths = buttons, lambda a: a + "-chat", lambda now: self.p
         try:
             m.main()
@@ -180,6 +180,7 @@ class Merge(unittest.TestCase):
     def test_the_code_map_is_saved_for_the_agent_that_answers(self):
         self.send_all()
         saved = json.loads(next(self.p["ea"].parent.glob("brief-codes-*.json")).read_text())  # named for the day it runs
+        self.assertTrue(self.map_first)  # a reply can land while buttons are still posting
         self.assertEqual(saved, {"E1": "ea-brief-2026-12-23#decisions-1", "C1": "cos-brief-2026-12-23#today-1",
                                  "C2": "cos-brief-2026-12-23#overnight-2"})
 
@@ -191,6 +192,11 @@ class Merge(unittest.TestCase):
         self.assertNotRegex(t, r"(?m)^\d+ - ")
         self.assertEqual(m.coded(self.p["ea"].read_text(), "ea-brief-2026-12-23", "E")[1],
                          {"E1": "ea-brief-2026-12-23#decisions-1", "E2": "ea-brief-2026-12-23#open-loops-1"})
+
+    def test_a_hint_names_its_own_item_when_numbering_restarts(self):
+        text, keys = m.coded('**A**\n1 - One (reply "do 1")\n\n**B**\n1 - Two (reply "do 1")\n---\nn', "ea-brief-x", "E")
+        self.assertIn('E2 - Two (reply "do E2")', text)
+        self.assertEqual(keys["E2"], "ea-brief-x#b-1")
 
     def test_reply_hints_use_the_code_and_point_here(self):
         self.p["cos"].write_text(COS.replace("1 - Call the client", '1 - Call the client (reply "do 1")'))

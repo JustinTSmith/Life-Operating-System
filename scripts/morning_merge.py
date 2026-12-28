@@ -2,10 +2,8 @@
 """One morning message: LifeOS, overnight work, Executive Assistant, Chief of Staff and coach, each under its own heading.
 
 The three runs still write their own output (replies, buttons and the gbrain ingest read it); only
-their separate Telegram posts are off. Every numbered item gets a code that is unique across desks
-(E1 for the EA, C4 for the Chief of Staff), and both desks' "Do this" buttons follow the brief in the
-brief's own chat, so there is one place to reply (Justin, 2026-12-28). The agent in that chat reads
-brief-codes-<day>.json to turn a code back into the item's key. No model call here.
+their separate Telegram posts are off. Each desk's "Do this" buttons follow the brief, in that desk's
+own chat, because a tap is answered by the agent in the chat it lands in. No model call here.
 
     python3 scripts/morning_merge.py             # wait for all three (up to WAIT), then send
     python3 scripts/morning_merge.py --dry-run   # print now
@@ -22,53 +20,25 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import auto_send  # noqa: E402
 from daily_log_bridge import fetch, local_day, row_for  # noqa: E402
 from desk_buttons import DESKS, HOME, chat_for, run as buttons, send_message  # noqa: E402
-from desk_mcp import HEADER, NUMBERED, TZ, slug  # noqa: E402
+from desk_mcp import TZ  # noqa: E402
 
 WAIT = 20 * 60
-QUIET = 3  # missed mornings before the brief says so
+QUIET = 3  # missed mornings before the brief says so and agents hold new builds
 LIFE_BLOCKS = ("THE ONE THING", "TRAINING", "SYSTEM")
 HEADS = (("life", "⚡ LIFEOS"), ("overnight", "🌙 OVERNIGHT"), ("ea", "📬 EXECUTIVE ASSISTANT"),
          ("cos", "🧭 CHIEF OF STAFF"), ("coach", "🤝 ACCOUNTABILITY COACH"))
 HEADING = re.compile(r"\*\*[^\w\s*]|[^\w\s•*]+ \*\*")  # "**🔥 Today**" or "💪 **TRAINING**", not "• **2:00 PM** …"
 OVERNIGHT = re.compile(r"^\*\*🌙 Overnight\*\*[^\n]*\n(.*?)(?=^\*\*|^Agents:|^Not checked:|\Z)", re.M | re.S)
-CODES = (("ea", "E"), ("cos", "C"))
 GAP = "\u2800"  # a blank-looking line: plain extra newlines get collapsed on the way to Telegram
 
 
 def paths(now):
     today = now.astimezone(TZ)
     day = today.strftime("%Y-%m-%d")
-    last_run = (today - timedelta(days=1)).strftime("%Y-%m-%d")  # the run is Sunday to Thursday nights, the brief Monday to Friday
+    last_run = (today - timedelta(days=3 if today.weekday() == 0 else 1)).strftime("%Y-%m-%d")  # weeknights only
     return {"overnight": DESKS["cos"]["folder"] / ("cos-overnight-%s.md" % last_run), "life": HOME / ".gbrain/briefing-run.log",
             "send": auto_send.send_draft.FOLDER / "ledger.jsonl",
             **{a: DESKS[a]["folder"] / ("%s-brief-%s.md" % (a, day)) for a in ("ea", "cos")}}
-
-
-def coded(text, name, letter):
-    """The archive with each numbered item's number replaced by its code, and {code: item key}.
-    The EA restarts its numbers in every section, so its codes count on; the Chief of Staff's numbers
-    already run through the whole brief (its own replies and ledger use them), so they are kept."""
-    head, sep, notes = text.partition("\n---\n")
-    out, keys, sec = [], {}, None
-    for line in head.split("\n"):
-        if h := HEADER.match(line.strip()):
-            sec = slug(h.group(1))
-        elif sec and (m := NUMBERED.match(line.strip())):
-            code = "%s%d" % (letter, int(m.group(1)) if letter == "C" else len(keys) + 1)
-            keys[code] = "%s#%s-%s" % (name, sec, int(m.group(1)))
-            line = line.replace(m.group(1), code, 1)
-        out.append(re.sub(r'"do (\d+)"', r'"do %s\1"' % letter, line))
-    return "\n".join(out) + sep + notes, keys
-
-
-def labelled(letter, keys, send):
-    """A sender that puts the item's code on its button line ("1. Read the memo" -> "C2. Read the memo")."""
-    codes = {key: code for code, key in keys.items()}
-    def post(chat, text, presentation, **kw):
-        values = [b["value"] for block in presentation.get("blocks") or [] for b in block["buttons"]]
-        code = len(values) == 1 and codes.get(values[0][3:])
-        return send(chat, re.sub(r"^\d+\.", code + ".", text) if code else text, presentation, **kw)
-    return post
 
 
 def life(log, day):
@@ -151,10 +121,11 @@ def spaced(text):
 def quiet(d, now):
     """One line once QUIET mornings in a row have gone unanswered. An answer is an energy reading; today's isn't due yet."""
     days = [local_day(e["at"]) for e in d["events"] if e["type"] == "energy"]
-    if not days:
-        return "🤝 No morning check-in answered in the last 60 days."
-    missed = (now.astimezone(TZ).date() - datetime.strptime(max(days), "%Y-%m-%d").date()).days - 1
-    return "🤝 Morning check-ins unanswered for %d days. One reply restarts them." % missed if missed >= QUIET else None
+    missed = (now.astimezone(TZ).date() - datetime.strptime(max(days), "%Y-%m-%d").date()).days - 1 if days else None
+    if days and missed < QUIET:
+        return None
+    return ("🤝 Coach check-ins unanswered for %s, so agents are on repairs only. One answered check-in lifts it."
+            % ("%d days" % missed if days else "over 60 days"))
 
 
 def drafts_waiting(ledger):
@@ -167,22 +138,18 @@ def drafts_waiting(ledger):
 def build(files, now, coach_data=coach_data):
     day, parts, missing = now.astimezone(TZ).strftime("%Y-%m-%d"), [], []
     text = {k: f.read_text() if f.exists() else None for k, f in files.items()}
-    for k, letter in CODES:
-        if text[k]:
-            text[k] = coded(text[k], files[k].stem, letter)[0]
     cos = desk(text["cos"] or "")
     try:
         records = coach_data(now)
-        coached, line = coach(records, now), quiet(records, now)
     except (OSError, subprocess.SubprocessError, ValueError, KeyError):
-        coached, line = "⚠️ Couldn't read the coach's records.", None
+        records = None
     for k, head in HEADS:
         if k == "coach":
-            body = coached
+            body = coach(records, now) if records else "⚠️ Couldn't read the coach's records."
         elif k == "overnight":
             body = overnight(cos, text[k])
         elif k == "cos":
-            body = cos and OVERNIGHT.sub("", cos).strip() + "\nTo act on these, tap or reply here."
+            body = cos and OVERNIGHT.sub("", cos).strip() + "\nTo act on these, tap or reply in the Chief of Staff chat."
         else:
             body = life(text[k] or "", day) if k == "life" else desk(text[k] or "")
         if not body:
@@ -192,7 +159,7 @@ def build(files, now, coach_data=coach_data):
             body = "\n\n".join(filter(None, [drafts_waiting(text.get("send")), body]))
         parts.append("**━━ %s ━━**\n\n%s" % (head, spaced(body)))
     title = "**☀️ Morning brief — %s**" % now.astimezone(TZ).strftime("%a %-d %b")
-    title = "\n".join(filter(None, [title, line]))
+    title = "\n".join(filter(None, [title, records and quiet(records, now)]))
     return ("\n\n%s\n\n" % GAP).join([title] + parts), missing
 
 
@@ -206,18 +173,13 @@ def main(dry=False):
         time.sleep(30)
     if dry:
         return text
-    chat, files = chat_for("ea"), paths(now)
-    send_message(chat, text, {}, silent=False)
-    failed, saved = [], {}
-    for k, letter in CODES:
-        stem = k + "-brief"
-        keys = coded(files[k].read_text(), files[k].stem, letter)[1] if files[k].exists() else {}
-        saved.update(keys)
+    send_message(chat_for("ea"), text, {}, silent=False)
+    failed = []
+    for stem in ("ea-brief", "cos-brief"):
         try:
-            buttons(stem, split=True, desk=dict(DESKS[k], chat=chat), send=labelled(letter, keys, send_message))
+            buttons(stem, split=True)
         except (SystemExit, OSError, ValueError, subprocess.SubprocessError) as e:
             failed.append("%s buttons failed: %s" % (stem, e))
-    (files["ea"].parent / ("brief-codes-%s.json" % now.astimezone(TZ).strftime("%Y-%m-%d"))).write_text(json.dumps(saved, indent=1))
     if failed:
         raise SystemExit("brief sent, but " + "; ".join(failed))
     return "sent; missing: %s" % (", ".join(missing) or "none")
