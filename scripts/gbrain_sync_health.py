@@ -52,6 +52,7 @@ BRAIN = HOME / "Workspace/brain"
 STATE = GB / "sync-health.json"
 CHAT_ID = "-5038518235"  # #daily-brief, same chat meeting-prep-watchdog uses
 PSQL = "/opt/homebrew/bin/psql"
+SQL_RETRY_PAUSE = 5  # seconds between database attempts
 RENAG_S = 24 * 3600
 GUARD = "http://127.0.0.1:3132"
 GUARD_LABEL = "com.justinsmith.gbrain-funnel-guard"
@@ -71,8 +72,17 @@ ARCHIVES = (  # (file stem, folder, due hh:mm, live from YYYY-MM-DD or None = no
 
 def sql(q):
     db = json.loads((GB / "config.json").read_text())["database_url"]
-    r = subprocess.run([PSQL, db, "-At", "-F", "\t", "-c", q],
-                       capture_output=True, text=True, timeout=60, check=True)
+    # Retry twice before giving up: a brief database blip made the check itself fail and
+    # raised a false alert 42 times (2026-12-27). A real outage still fails after about 10 s.
+    for attempt in (1, 2, 3):
+        try:
+            r = subprocess.run([PSQL, db, "-At", "-F", "\t", "-c", q],
+                               capture_output=True, text=True, timeout=60, check=True)
+            break
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+            if attempt == 3:
+                raise
+            time.sleep(SQL_RETRY_PAUSE)
     return [line.split("\t") for line in r.stdout.strip().splitlines() if line]
 
 
