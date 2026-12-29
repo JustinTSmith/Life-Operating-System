@@ -148,5 +148,43 @@ class TripChecks(unittest.TestCase):
         self.assertIn("boom", self.script('raise SystemExit("boom")')["trips-check-error"])
 
 
+class SqlRetry(unittest.TestCase):
+    def run_sql(self, outcomes):
+        """outcomes: per-attempt results, an Exception to raise or stdout text. Returns (rows or error, attempts)."""
+        import json, subprocess
+        calls, outs = [], list(outcomes)
+        def fake_run(cmd, **kw):
+            calls.append(cmd)
+            o = outs.pop(0)
+            if isinstance(o, Exception):
+                raise o
+            return subprocess.CompletedProcess(cmd, 0, stdout=o, stderr="")
+        real_run, real_read, real_sleep = health.subprocess.run, Path.read_text, health.time.sleep
+        health.subprocess.run, health.time.sleep = fake_run, lambda s: None
+        Path.read_text = lambda self, *a, **k: json.dumps({"database_url": "postgresql://x"})
+        try:
+            return health.sql("select 1"), len(calls)
+        except Exception as e:
+            return e, len(calls)
+        finally:
+            health.subprocess.run, Path.read_text, health.time.sleep = real_run, real_read, real_sleep
+
+    def test_one_blip_then_success_returns_rows(self):
+        import subprocess
+        rows, n = self.run_sql([subprocess.CalledProcessError(2, "psql"), "a\tb\n"])
+        self.assertEqual((rows, n), ([["a", "b"]], 2))
+
+    def test_three_failures_still_raise(self):
+        import subprocess
+        err = subprocess.CalledProcessError(2, "psql")
+        e, n = self.run_sql([err, err, err])
+        self.assertIsInstance(e, subprocess.CalledProcessError)
+        self.assertEqual(n, 3)
+
+    def test_first_success_makes_one_call(self):
+        rows, n = self.run_sql(["x\n"])
+        self.assertEqual((rows, n), ([["x"]], 1))
+
+
 if __name__ == "__main__":
     unittest.main()
