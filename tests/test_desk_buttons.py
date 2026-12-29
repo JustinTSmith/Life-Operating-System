@@ -53,20 +53,32 @@ class Buttons(unittest.TestCase):
         self.assertTrue(all(len(x["buttons"]) == 1 for x in pres["blocks"]))  # one per row
         labels = [(b["label"], b["value"]) for x in pres["blocks"] for b in x["buttons"]]
         self.assertEqual(labels, [("1. Review Two unsent drafts", "do ea-brief-2026-12-04#decisions-1"),
-                                  ("2. Review Rental floor price with", "do ea-brief-2026-12-04#decisions-2"),
-                                  ("3. Review Email Kim about the", "do ea-brief-2026-12-04#open-loops-1")])
+                                  ("2. Review Rental floor price with Jo", "do ea-brief-2026-12-04#decisions-2"),
+                                  ("3. Review Email Kim about the three-way call", "do ea-brief-2026-12-04#open-loops-1")])
         self.assertEqual(text, "Tap to act on this morning's EA brief:")
 
-    def test_written_labels_are_used_and_capped_at_five_words(self):
+    def test_written_labels_are_used_and_capped_at_ten_words(self):
         (self.mem / "ea-brief-2026-12-04.md").write_text(
-            BRIEF + "button decisions-1: Send Sam and Lee drafts.\nbutton open-loops-1: Email Kim per Robin's ask today\n")
+            BRIEF + "button decisions-1: Send Sam and Lee drafts.\nbutton open-loops-1: Email Kim per Robin's ask about the spring rental rate today please\n")
         self.run_it()
         labels = [b["label"] for x in self.sent[0][2]["blocks"] for b in x["buttons"]]
-        self.assertEqual(labels, ["1. Send Sam and Lee drafts", "2. Review Rental floor price with",
-                                  "3. Email Kim per Robin's ask"])
+        self.assertEqual(labels, ["1. Send Sam and Lee drafts", "2. Review Rental floor price with Jo",
+                                  "3. Email Kim per Robin's ask about the spring rental rate"])
 
     def test_fallback_label_strips_markup_and_markers(self):
-        self.assertEqual(buttons.describe("💰 **Acme and Co** holds $120 [(source)](https://x) for you"), "Review Acme and Co holds")
+        self.assertEqual(buttons.describe("💰 **Acme and Co** holds $120 [(source)](https://x) for you"), "Review Acme and Co holds $120 for you")
+
+    def test_label_never_ends_on_a_dangling_connector(self):
+        self.assertEqual(buttons.describe("Tap Send on the SOW card for Ana and then tell me about the next step"), "Review Tap Send on the SOW card for Ana")
+        self.assertEqual(buttons.describe("x", "Review 3:30 PM leave for"), "Review 3:30 PM leave")
+        self.assertEqual(buttons.describe("x", "Open SOW send card"), "Open SOW send card")
+
+    def test_shortened_section_name_still_finds_the_written_label(self):
+        labels = {"to-do-3": "Draft yes to Pat", "open-loops-1": "Remind about Lee"}
+        self.assertEqual(buttons.find_label(labels, "tomorrow-s-to-do", 3), "Draft yes to Pat")
+        self.assertEqual(buttons.find_label(labels, "open-loops", 1), "Remind about Lee")
+        self.assertIsNone(buttons.find_label(labels, "tomorrow-s-to-do", 4))
+        self.assertIsNone(buttons.find_label(labels, "decisions", 3))
 
     def test_done_items_get_no_button(self):
         (self.mem / "ea-actions.md").write_text(ACTIONS)
