@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""One line per "In progress" project for the Sunday review: on track, stuck or quiet, what moved, next step, what it needs.
+"""One line per "In progress" project for the Sunday review: on track, stuck, nothing marked Done or can't tell, what moved, next step, what it needs.
 
 Reads the two Notion results the Sunday calendar audit saved. No model call, never writes to Notion.
 
@@ -21,7 +21,7 @@ from desk_buttons import DESKS  # noqa: E402
 from week_queue import CONFIG, NOTION_LIMIT, OUT, NotPulled, _rows, audit_day  # noqa: E402
 
 PAGE = "goals/project-status"
-ORDER = ("🔴", "✅", "💤")
+ORDER = ("🔴", "✅", "⚪", "❔")  # stuck, a task marked Done, open tasks but none marked Done, nothing in Notion to judge by
 
 
 def _results(text):
@@ -60,7 +60,7 @@ def status(projects, tasks):
             found = [r[k] for r in rows if r[k]]
             s[k] = pick(found).split("|", prefix)[prefix] if found else None
         stuck = s["overdue"] or s["open"] and s["blocked"] == s["open"]
-        out.append(dict(s, name=p["Project name"], mark="🔴" if stuck else "✅" if s["done"] else "💤"))
+        out.append(dict(s, name=p["Project name"], mark="🔴" if stuck else "✅" if s["done"] else "⚪" if s["open"] else "❔"))
     return sorted(out, key=lambda s: ORDER.index(s["mark"]))
 
 
@@ -73,11 +73,11 @@ def render(items, full=False):
         if s["mark"] == "🔴":
             parts = ["stuck, " + ("%d overdue" % s["overdue"] if s["overdue"] else "%d of %d open tasks blocked" % (s["blocked"], s["open"]))]
         else:
-            parts = ["on track" if s["done"] else "quiet, " + ("nothing finished" if s["open"] else "no open tasks in Notion")]
+            parts = ["on track" if s["done"] else "nothing newly marked Done in Notion" if s["open"] else "can't tell, no open tasks in Notion"]
         if s["done"]:
             parts.append("Moved: " + ("%d finished, latest " % s["done"] if s["done"] > 1 else "") + cut(s["last_done"], 60))
         elif s["mark"] == "🔴":
-            parts.append("Moved: nothing finished")
+            parts.append("Moved: nothing newly marked Done")
         if s["open"]:
             parts.append("Next: " + (cut(s["next"], 60) if s["next"] else "none set"))
         if s["needs"]:

@@ -33,18 +33,24 @@ class Status(unittest.TestCase):
 
     def test_every_open_task_blocked_is_stuck_but_some_blocked_is_not(self):
         self.assertTrue(lines(["A"], row(1, open=2, blocked=2))[0].startswith("🔴 **A:** stuck, 2 of 2 open tasks blocked."))
-        self.assertTrue(lines(["A"], row(1, open=3, blocked=2))[0].startswith("💤 **A:** quiet, nothing finished."))
+        self.assertTrue(lines(["A"], row(1, open=3, blocked=2))[0].startswith("⚪ **A:** nothing newly marked Done in Notion."))
 
     def test_a_finished_task_is_on_track_and_the_count_shows_when_there_were_more(self):
         [l] = lines(["A"], row(1, open=4, done=3, last_done="2026-12-22|Ship it", next="2|9999-12-31|Then this", needs=2, need="1|Approve it"))
         self.assertEqual(l, "✅ **A:** on track. Moved: 3 finished, latest Ship it. Next: Then this. Needs you: 2, first Approve it.")
 
-    def test_a_project_with_no_tasks_says_so(self):
-        self.assertEqual(lines(["A"]), ["💤 **A:** quiet, no open tasks in Notion."])
+    def test_a_project_with_no_open_tasks_is_unknown_not_quiet(self):
+        self.assertEqual(lines(["A"]), ["❔ **A:** can't tell, no open tasks in Notion."])
+
+    def test_no_line_claims_a_project_is_quiet(self):
+        """Only tasks marked Done are counted, so work done elsewhere must not read as no work."""
+        out = "\n".join(lines(["A", "B"], row(1, open=1)))
+        self.assertNotIn("quiet", out)
+        self.assertNotIn("💤", out)
 
     def test_only_listed_projects_appear_once_each_stuck_first(self):
-        out = lines(["Quiet", "Stuck", "Good"], row(1, open=1), row(2, open=1, overdue=1), row(3, open=1, done=1, last_done="2026-12-22|x"), row(99, open=5, overdue=5))
-        self.assertEqual([l[:1] for l in out], ["🔴", "✅", "💤"])
+        out = lines(["Untracked", "Open", "Stuck", "Good"], row(2, open=1), row(3, open=1, overdue=1), row(4, open=1, done=1, last_done="2026-12-22|x"), row(99, open=5, overdue=5))
+        self.assertEqual([l[:1] for l in out], ["🔴", "✅", "⚪", "❔"])
 
     def test_a_task_in_two_projects_counts_for_both_and_rows_add_up(self):
         got = p.status(projects("A", "B"), tasks(row(1, open=1, next="3|9999-12-31|Later"), row(1, 2, open=2, next="1|9999-12-31|Now", needs=1, need="2|Me")))
