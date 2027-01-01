@@ -100,6 +100,9 @@ class NotPulled(unittest.TestCase):
 
 class Main(unittest.TestCase):
     def setUp(self):
+        numbers = mock.patch.object(p.track_numbers, "section", return_value="NUMBERS")  # never the live sources
+        numbers.start()
+        self.addCleanup(numbers.stop)
         t = tempfile.TemporaryDirectory()
         self.addCleanup(t.cleanup)
         self.dir = Path(t.name)
@@ -187,7 +190,7 @@ class Main(unittest.TestCase):
         self.assertEqual((sorted(self.dir.iterdir()), self.sent), (before, []))
 
     def test_without_the_audit_files_it_says_not_pulled_and_copies_nothing(self):
-        self.assertEqual(p.main(), "📁 **Projects:** not pulled: no file from the Sunday audit")
+        self.assertEqual(p.main(), "📁 **Projects:** not pulled: no file from the Sunday audit\n\nNUMBERS")
         self.assertEqual(self.sent, [])
 
 

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """One line per "In progress" project for the Sunday review: on track, stuck or quiet, what moved, next step, what it needs.
+One number per roadmap track follows (track_numbers.py).
 
 Reads the two Notion results the Sunday calendar audit saved. No model call, never writes to Notion.
 
@@ -17,6 +18,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import track_numbers  # noqa: E402
 from desk_buttons import DESKS  # noqa: E402
 from week_queue import CONFIG, NOTION_LIMIT, OUT, NotPulled, _rows, audit_day  # noqa: E402
 
@@ -121,8 +123,9 @@ def main(dry=False):
     try:
         items = status(read("week-projects"), read("week-project-tasks"))
     except Exception as e:  # unreadable data is "not pulled", never "quiet"
-        return "📁 **Projects:** not pulled: %s" % (e if isinstance(e, NotPulled) else type(e).__name__)
-    card, full = render(items), render(items, full=True)  # both before any copy goes out
+        return "📁 **Projects:** not pulled: %s\n\n%s" % (e if isinstance(e, NotPulled) else type(e).__name__, track_numbers.section())
+    numbers = "\n\n" + track_numbers.section()
+    card, full = render(items) + numbers, render(items, full=True) + numbers  # both before any copy goes out
     if dry:
         return full
     failed = []
