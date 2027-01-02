@@ -138,6 +138,11 @@ class Main(unittest.TestCase):
         self.assertEqual(len(mails), 1)
         self.assertEqual(mails[0][mails[0].index("--to") + 1], "me@example.com")
 
+    def test_the_numbers_are_on_the_card_and_in_the_saved_copy(self):
+        self.files()
+        self.assertTrue(p.main().endswith("\n\nNUMBERS"))
+        self.assertTrue((self.dir / ("project-status-%s.md" % self.day)).read_text().endswith("\n\nNUMBERS\n"))
+
     def test_a_failed_copy_is_named_and_the_section_still_prints(self):
         self.files()
         (self.dir / "c.json").write_text('{"project_status_email": "me@example.com"}')

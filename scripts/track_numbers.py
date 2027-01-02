@@ -19,7 +19,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import auto_send  # noqa: E402
 from desk_mcp import HOME, TZ  # noqa: E402
-from week_queue import CONFIG, OUT, audit_day, ledger, target_week  # noqa: E402
+from week_queue import CONFIG, OUT, NotPulled, audit_day, ledger, target_week  # noqa: E402
 
 DB = Path(__file__).resolve().parent.parent / "data/operator.db"
 TIME_LOG = HOME / ".openclaw/bin/ea-time-log"  # <from> <to>: the coach's time_list answer for those days, as JSON
@@ -57,8 +57,8 @@ def _checkins(now, goals, key, db):
 
 
 def buyers(now, goals, db=DB):
-    """One check-in per conversation."""
-    return "%d logged" % len(_checkins(now, goals, "buyers", db))
+    """One check-in per conversation; a check-in of 0 says there was none."""
+    return "%d logged" % sum(v > 0 for _, v in _checkins(now, goals, "buyers", db))
 
 
 def lights_out(now, goals, db=DB):
@@ -79,7 +79,7 @@ def time_log(now):
 def _hours(entries):
     if not entries:
         raise NotLogged()
-    return "%gh" % (sum(e["minutes"] for e in entries) / 60)
+    return "%gh" % round(sum(e["minutes"] for e in entries) / 60, 2)
 
 
 def engagements(log):
@@ -98,12 +98,14 @@ def admin(log):
 
 
 def decisions(events, now):
-    """Email drafts whose 24 hours ran out this week, and how many he had decided by then. Timed from a draft's first card."""
-    cards, decided, _, _ = auto_send._decisions(events)
+    """Email drafts whose 24 hours ran out this week, and how many he had decided by then. Timed from a draft's first card.
+    A changed draft gets a new card that still waits, so "edited" is not a decision here. One that left Gmail's list is left out."""
+    cards, decided, _, _ = auto_send._decisions([e for e in events if e["event"] != "edited"])
     missing = {c for c, m in auto_send.send_draft.marks(events).items() if m == "missing"}
+    latest = {e["draft"]: c for c, e in cards.items()}
     shown, done = {}, {}
     for c, e in cards.items():
-        if c not in missing:
+        if latest[e["draft"]] not in missing:
             shown[e["draft"]] = min(e["ts"], shown.get(e["draft"], e["ts"]))
             if c in decided:
                 done[e["draft"]] = min(decided[c], done.get(e["draft"], decided[c]))
@@ -120,7 +122,10 @@ def waiting(now, folder=OUT):
     queue = json.loads(files[-1].read_text()) if files else None
     if not queue or queue["week"]["monday"] != str(target_week(now)[0]):
         raise NotLogged()
-    return ("at least %d" if queue["not_pulled"] else "%d") % sum(queue["counts"].values())
+    total = sum(queue["counts"].values())
+    if queue["not_pulled"] and not total:
+        raise NotPulled("nothing was read")  # "at least 0" would look like a clear week
+    return ("at least %d" if queue["not_pulled"] else "%d") % total
 
 
 def render(pulls):

@@ -62,6 +62,10 @@ class Checkins(Base):
                     ("buyer-calls", "2026-12-27", 1), ("other", "2026-12-22", 1))
         self.assertEqual(t.buyers(SUN, GOALS, f), "2 logged")
 
+    def test_a_checkin_of_zero_is_not_a_conversation(self):
+        db = self.db(("buyer-calls", "2026-12-21", 0), ("buyer-calls", "2026-12-22", 1))
+        self.assertEqual(t.buyers(SUN, GOALS, db), "1 logged")
+
     def test_no_checkins_is_not_logged_never_zero(self):
         for pull in (t.buyers, t.lights_out):
             with self.assertRaises(t.NotLogged):
@@ -92,6 +96,10 @@ class Hours(unittest.TestCase):
     def test_billable_hours_by_engagement_most_first_with_unassigned_named(self):
         self.assertEqual(t.engagements(self.LOG), "Alpha 2h, Beta 0.75h, unassigned 0.25h")
 
+    def test_hours_are_rounded(self):
+        self.assertEqual(t.admin({"entries": [entry("Admin", 20, False)]}), "0.33h")
+        self.assertEqual(t.admin({"entries": [entry("Admin", 100, False)]}), "1.67h")
+
     def test_admin_hours(self):
         self.assertEqual(t.admin(self.LOG), "1h")
 
@@ -109,6 +117,20 @@ class Decisions(unittest.TestCase):
     def test_a_reshown_draft_is_one_decision_timed_from_the_first_card(self):
         events = [card(1, at(21), "d"), card(2, at(23), "d"), event("sent", 2, at(23, 13))]
         self.assertEqual(t.decisions(events, SUN), "0 of 1 email draft within 24 hours")
+
+    def test_a_changed_draft_is_still_waiting_on_him(self):
+        events = [card(1, at(21), "d"), event("edited", 1, at(21, 14)), card(2, at(21, 14), "d")]
+        self.assertEqual(t.decisions(events, SUN), "0 of 1 email draft within 24 hours")
+        self.assertEqual(t.decisions(events + [event("sent", 2, at(25))], SUN), "0 of 1 email draft within 24 hours")
+        self.assertEqual(t.decisions(events + [event("sent", 2, at(21, 20))], SUN), "1 of 1 email draft within 24 hours")
+
+    def test_a_changed_draft_that_left_gmails_list_is_left_out(self):
+        with self.assertRaises(t.NotLogged):
+            t.decisions([card(1, at(21), "d"), event("edited", 1, at(21, 14)), card(2, at(21, 14), "d"), event("missing", 2, at(21, 15))], SUN)
+
+    def test_the_limit_is_24_hours(self):
+        self.assertEqual(t.decisions([card(1, at(21)), event("sent", 1, at(22, 12))], SUN), "1 of 1 email draft within 24 hours")
+        self.assertEqual(t.decisions([card(1, at(21)), event("sent", 1, at(22, 13))], SUN), "0 of 1 email draft within 24 hours")
 
     def test_a_draft_counts_in_the_week_its_day_ran_out(self):
         events = [card(1, at(26)), card(2, at(19)), event("sent", 2, at(19, 13))]  # the first runs out on Dec 27
@@ -128,6 +150,11 @@ class Waiting(Base):
     def test_a_missing_source_makes_it_at_least(self):
         self.queue(task=2, not_pulled=[{"source": "notion"}])
         self.assertEqual(t.waiting(SUN, self.dir), "at least 2")
+
+    def test_nothing_read_is_an_error_never_at_least_zero(self):
+        self.queue(task=0, not_pulled=[{"source": "notion"}])
+        with self.assertRaises(t.NotPulled):
+            t.waiting(SUN, self.dir)
 
     def test_another_weeks_queue_is_not_used(self):
         self.queue(day="2026-12-20", monday="2026-12-21", task=9)
@@ -152,6 +179,22 @@ class Section(Base):
         self.assertIn("Buyer conversations:** not pulled: OSError", out)
         self.assertNotIn("private detail", out)
         self.assertEqual(out.count(":** 1"), 4)
+
+    def test_each_line_reads_its_own_source(self):
+        db = self.db(("buyer-calls", "2026-12-21", 1), ("buyer-calls", "2026-12-22", 1), ("lights-out", "2026-12-21", 1),
+                     ("lights-out", "2026-12-22", 0), ("lights-out", "2026-12-23", 1))
+        self.queue(task=7)
+        config = self.dir / "c.json"
+        config.write_text(json.dumps({"track_goals": GOALS}))
+        log = {"from": "2026-12-20", "to": "2026-12-26", "entries": [entry("Alpha", 90, True), entry("Admin", 60, False)]}
+        real = {"buyers": t.buyers, "lights_out": t.lights_out, "waiting": t.waiting}
+        with mock.patch.multiple(t, CONFIG=config, time_log=lambda now: log, ledger=lambda: [card(1, at(21)), event("sent", 1, at(21, 15))],
+                                 buyers=lambda n, g: real["buyers"](n, g, db), lights_out=lambda n, g: real["lights_out"](n, g, db),
+                                 waiting=lambda n: real["waiting"](n, self.dir)):
+            out = t.section(SUN)
+        self.assertEqual(out.split("\n"), ["🔢 **Numbers, last 7 days**", "**Buyer conversations:** 2 logged", "**Hours per engagement:** Alpha 1.5h",
+                         "**Decisions on time:** 1 of 1 email draft within 24 hours", "**Admin hours:** 1h",
+                         "**Lights out by 10pm:** 2 of 3 nights logged", "**Waiting on you:** 7"])
 
     def test_no_time_log_command_is_not_logged(self):
         with mock.patch.object(t, "TIME_LOG", self.dir / "none"), self.assertRaises(t.NotLogged):
