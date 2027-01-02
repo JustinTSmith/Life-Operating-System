@@ -100,6 +100,9 @@ class NotPulled(unittest.TestCase):
 
 class Main(unittest.TestCase):
     def setUp(self):
+        numbers = mock.patch.object(p.track_numbers, "section", return_value="NUMBERS")  # never the live sources
+        numbers.start()
+        self.addCleanup(numbers.stop)
         t = tempfile.TemporaryDirectory()
         self.addCleanup(t.cleanup)
         self.dir = Path(t.name)
@@ -134,6 +137,11 @@ class Main(unittest.TestCase):
         mails = [c for c in self.sent if c[0] == "gog"]
         self.assertEqual(len(mails), 1)
         self.assertEqual(mails[0][mails[0].index("--to") + 1], "me@example.com")
+
+    def test_the_numbers_are_on_the_card_and_in_the_saved_copy(self):
+        self.files()
+        self.assertTrue(p.main().endswith("\n\nNUMBERS"))
+        self.assertTrue((self.dir / ("project-status-%s.md" % self.day)).read_text().endswith("\n\nNUMBERS\n"))
 
     def test_a_failed_copy_is_named_and_the_section_still_prints(self):
         self.files()
@@ -187,7 +195,7 @@ class Main(unittest.TestCase):
         self.assertEqual((sorted(self.dir.iterdir()), self.sent), (before, []))
 
     def test_without_the_audit_files_it_says_not_pulled_and_copies_nothing(self):
-        self.assertEqual(p.main(), "📁 **Projects:** not pulled: no file from the Sunday audit")
+        self.assertEqual(p.main(), "📁 **Projects:** not pulled: no file from the Sunday audit\n\nNUMBERS")
         self.assertEqual(self.sent, [])
 
 
